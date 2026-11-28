@@ -296,27 +296,33 @@ class ReviewedMergeTests(unittest.TestCase):
                    "base": {"ref": "master", "sha": BASE}, "merge_commit_sha": MERGE}
         passed = {"statuses": [{"context": merge.CI_CONTEXT, "state": "success"}]}
         branch = {"commit": {"sha": BASE}}
+        pending = {"statuses": [{"context": merge.CI_CONTEXT, "state": "pending"}]}
+        replies = [protected, current, branch, pending, current, branch, passed, protected, current, branch]
         with (
-            patch.object(merge, "api", side_effect=[current, branch, protected, passed, current, branch]),
+            patch.object(merge, "api", side_effect=replies),
+            patch.object(merge.time, "sleep") as sleep,
             patch.object(merge.subprocess, "run") as cli,
         ):
             merge.merge_reviewed_pr(197, HEAD, BASE, MERGE)
+        sleep.assert_called_once_with(15)
         self.assertEqual(cli.call_args.args[0][-2:], ["--match-head-commit", HEAD])
         self.assertNotIn("--auto", cli.call_args.args[0])
         for replies in (
-            [current | {"head": {"sha": MERGE}}],
-            [current | {"base": {"ref": "master", "sha": HEAD}}],
-            [current | {"merge_commit_sha": HEAD}],
-            [current, {"commit": {"sha": HEAD}}],
-            [current, branch, protected, passed, current | {"merge_commit_sha": HEAD}],
-            [current, branch, protected, passed, current, {"commit": {"sha": HEAD}}],
-            [current, branch, protected | {"required_status_checks": None}],
-            [current, branch, protected | {"required_conversation_resolution": {"enabled": False}}],
-            [current, branch, protected | {"required_pull_request_reviews":
+            [protected, current | {"head": {"sha": MERGE}}],
+            [protected, current | {"base": {"ref": "master", "sha": HEAD}}],
+            [protected, current | {"merge_commit_sha": HEAD}],
+            [protected, current, {"commit": {"sha": HEAD}}],
+            [protected, current, branch, passed, protected, current | {"merge_commit_sha": HEAD}],
+            [protected, current, branch, passed, protected, current, {"commit": {"sha": HEAD}}],
+            [protected, current, branch, pending],
+            [protected | {"required_status_checks": None}],
+            [protected | {"required_conversation_resolution": {"enabled": False}}],
+            [protected | {"required_pull_request_reviews":
                 protected["required_pull_request_reviews"] | {"require_code_owner_reviews": True}}],
-            [current, branch, protected | {"required_pull_request_reviews":
+            [protected | {"required_pull_request_reviews":
                 protected["required_pull_request_reviews"] | {"require_last_push_approval": True}}],
-            [current, branch, protected, {"statuses": [{"context": merge.CI_CONTEXT, "state": "failure"}]}],
+            [protected, current, branch, {"statuses": [{"context": merge.CI_CONTEXT, "state": "failure"}]}],
+            [protected, current, branch, passed, protected | {"required_status_checks": None}],
         ):
             with (
                 self.subTest(replies=replies),
@@ -324,5 +330,5 @@ class ReviewedMergeTests(unittest.TestCase):
                 patch.object(merge.subprocess, "run") as cli,
             ):
                 with self.assertRaises(ValueError):
-                    merge.merge_reviewed_pr(197, HEAD, BASE, MERGE)
+                    merge.merge_reviewed_pr(197, HEAD, BASE, MERGE, wait_seconds=0)
                 cli.assert_not_called()

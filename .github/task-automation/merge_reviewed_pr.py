@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import subprocess
+import time
 
 REPO = "ksngh/quant_backtest"
 CI_CONTEXT = "task-346/ci"
@@ -11,7 +12,7 @@ CI_APP_ID = 5966673
 
 
 def api(path):
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"], text=True))
+    return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"], text=True, timeout=30))
 
 
 def protection_ready(protection):
@@ -43,20 +44,31 @@ def require_current_candidate(number, reviewed_head, reviewed_base, reviewed_mer
         raise ValueError("PR is ineligible or the reviewed candidate changed.")
 
 
-def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge):
-    require_current_candidate(number, reviewed_head, reviewed_base, reviewed_merge)
+def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge, *, wait_seconds=1500):
     if not protection_ready(api("branches/master/protection")):
         raise ValueError("Required CI or branch protections have changed.")
-    status = api(f"commits/{reviewed_merge}/status")
-    ci = next((item for item in status["statuses"] if item["context"] == CI_CONTEXT), None)
-    if ci is None or ci["state"] != "success":
-        raise ValueError("Required CI has not passed for the reviewed candidate.")
 
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        require_current_candidate(number, reviewed_head, reviewed_base, reviewed_merge)
+        status = api(f"commits/{reviewed_merge}/status")
+        ci = next((item for item in status["statuses"] if item["context"] == CI_CONTEXT), None)
+        if ci is not None and ci["state"] == "success":
+            break
+        if ci is not None and ci["state"] in {"error", "failure"}:
+            raise ValueError("Required CI failed for the reviewed candidate.")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("Required CI did not finish for the reviewed candidate.")
+        time.sleep(min(15, remaining))
+
+    if not protection_ready(api("branches/master/protection")):
+        raise ValueError("Required CI or branch protections have changed.")
     require_current_candidate(number, reviewed_head, reviewed_base, reviewed_merge)
     # GitHub enforces the App source, branch freshness and conversation rules again.
     subprocess.run(
         ["gh", "pr", "merge", str(number), "--repo", REPO, "--squash", "--match-head-commit", reviewed_head],
-        check=True,
+        check=True, timeout=60,
     )
 
 
@@ -66,13 +78,18 @@ def main():
     parser.add_argument("reviewed_head")
     parser.add_argument("reviewed_base")
     parser.add_argument("reviewed_merge")
+    parser.add_argument("--wait-seconds", type=int, default=1500)
     args = parser.parse_args()
     shas = (args.reviewed_head, args.reviewed_base, args.reviewed_merge)
     if args.pr <= 0 or not all(re.fullmatch(r"[a-f0-9]{40}", sha) for sha in shas):
         parser.error("supply a PR number and the full reviewed head, base and test merge SHAs")
+    if args.wait_seconds < 0:
+        parser.error("wait duration must be nonnegative")
     try:
-        merge_reviewed_pr(args.pr, *shas)
-    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+        merge_reviewed_pr(args.pr, *shas, wait_seconds=args.wait_seconds)
+    except ValueError as error:
+        parser.exit(1, f"{error}\n")
+    except (OSError, KeyError, TypeError, subprocess.SubprocessError):
         parser.exit(1, "Unable to merge the reviewed revision with the required CI and branch protections.\n")
 
 
