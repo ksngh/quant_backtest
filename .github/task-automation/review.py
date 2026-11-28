@@ -60,10 +60,9 @@ def review_input(base, head):
         raise ReviewHold("The PR is empty or its committed changes contain an .env file.")
     task = git("show", f"{head}:{matches[0]}").decode()
     patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", f"{base}...{head}").decode()
-    agreed_base = git("merge-base", base, head).decode().strip()
     agreed_task = None
-    if git("ls-tree", "--name-only", agreed_base, "--", matches[0]):
-        agreed_task = git("show", f"{agreed_base}:{matches[0]}").decode()
+    if git("ls-tree", "--name-only", base, "--", matches[0]):
+        agreed_task = git("show", f"{base}:{matches[0]}").decode()
     else:
         registration = {matches[0], "BACKLOG.md", "PROJECT_HISTORY.md", "STATUS.md"}
         if matches[0] not in paths or set(paths) - registration:
@@ -74,8 +73,8 @@ def review_input(base, head):
     specs = {}
     documentation_only = all(Path(path).suffix == ".md" for path in paths)
     for path in sorted(spec_paths):
-        if git("ls-tree", "--name-only", agreed_base, "--", path):
-            specs[path] = git("show", f"{agreed_base}:{path}").decode()
+        if git("ls-tree", "--name-only", base, "--", path):
+            specs[path] = git("show", f"{base}:{path}").decode()
         elif not (documentation_only and path in paths and git("ls-tree", "--name-only", head, "--", path)):
             raise ReviewHold(f"Agreed prerequisite document is missing: {path}")
     proposal = {"agreed_task": agreed_task, "proposed_task": task, "diff": patch, "agreed_specs": specs}

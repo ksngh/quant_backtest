@@ -99,24 +99,28 @@ def publish(review_number, head, base, job_result, record, ci_result, merge_sha)
         raise ReviewHold("GitHub's current PR merge candidate was not verified by CI.")
     passed = result["verdict"] == "PASS"
     ci_passed = ci_result == "success"
+    try:
+        protection_ready = safe_to_merge(repo, github("branches/master/protection"), int(os.environ["REVIEW_APP_ID"]))
+    except error.HTTPError as exc:
+        if exc.code != 404:  # The rule may be absent during initial setup.
+            raise
+        protection_ready = False
+    not_ready = "Required GitHub branch protection or auto-merge is not configured"
     github(f"statuses/{merge_sha}", {
         "context": "task-346/ci",
-        "state": "success" if ci_passed else "failure",
-        "description": f"Protected-base Task CI: {ci_result}",
+        "state": ("success" if protection_ready else "pending") if ci_passed else "failure",
+        "description": not_ready if ci_passed and not protection_ready else f"Protected-base Task CI: {ci_result}",
         "target_url": run_url,
     })
     github(f"statuses/{merge_sha}", {
         "context": "task-346/review",
-        "state": "success" if passed else "failure",
-        "description": f"Independent task evaluation: {result['verdict']}",
+        "state": ("success" if protection_ready else "pending") if passed else "failure",
+        "description": not_ready if passed and not protection_ready else f"Independent task evaluation: {result['verdict']}",
         "target_url": posted["html_url"],
     })
-    if not passed or not ci_passed:
-        return False
-    branch_protection = github("branches/master/protection")
-    if not safe_to_merge(repo, branch_protection, int(os.environ["REVIEW_APP_ID"])):
+    if not protection_ready:
         raise ReviewHold("Enable native auto-merge and require both App statuses and zero approvals on master.")
-    return True
+    return passed and ci_passed
 
 
 if __name__ == "__main__":
