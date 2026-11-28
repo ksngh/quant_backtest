@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+from http.client import IncompleteRead
 from pathlib import Path
 import subprocess
 import sys
@@ -486,20 +487,56 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(api.call_args_list[4].args, ("branches/master/protection",))
             self.assertEqual([call.args[1]["state"] for call in api.call_args_list[6:]], ["pending", "pending"])
 
-    def test_unverified_graphql_settings_do_not_publish_success(self):
+    def test_policy_lookup_errors_clear_success_for_same_candidate(self):
         wrong_repo = {"data": {"repository": {"nameWithOwner": "another/repo",
                                                "autoMergeAllowed": True, "squashMergeAllowed": True}}}
-        for graphql in ({"errors": [{"message": "Unavailable"}]}, wrong_repo):
-            with (
-                self.subTest(graphql=graphql),
-                patch.dict(os.environ, self.environment),
-                patch.object(publisher, "github", side_effect=[
-                    self.pr, self.repo, self.commit, self.posted, protection(), graphql,
-                ]) as api,
+        cases = (
+            ("GraphQL errors", "/graphql", {"errors": [{"message": "Unavailable"}]}),
+            ("wrong GraphQL repository", "/graphql", wrong_repo),
+            ("malformed GraphQL shape", "/graphql", [None]),
+            ("GraphQL 503", "/graphql", HTTPError("https://api.github.com/graphql", 503, "", None, None)),
+            ("GraphQL connection", "/graphql", URLError("Connection lost")),
+            ("GraphQL interrupted body", "/graphql", IncompleteRead(b"partial")),
+            ("REST 404", "branches/master/protection", HTTPError("https://api.github.com", 404, "", None, None)),
+            ("REST 403", "branches/master/protection", HTTPError("https://api.github.com", 403, "", None, None)),
+            ("REST timeout", "branches/master/protection", TimeoutError("The read timed out")),
+            ("REST invalid JSON", "branches/master/protection", json.JSONDecodeError("Invalid fixture", "", 0)),
+        )
+        successes = {"task-346/ci": "success", "task-346/review": "success"}
+        for name, lookup, fixture in cases:
+            for ci, job, expected in (
+                ("success", "success", {"task-346/ci": "pending", "task-346/review": "pending"}),
+                ("failure", "failure", {"task-346/ci": "failure", "task-346/review": "failure"}),
             ):
-                with self.assertRaisesRegex(review.ReviewHold, "Could not verify the repository merge settings"):
-                    publisher.publish("182", HEAD, BASE, "success", json.dumps(self.record), "success", MERGE)
-                self.assertFalse(any(call.args[0].startswith("statuses/") for call in api.call_args_list))
+                states = successes.copy()
+                responses = {
+                    "pulls/182": self.pr, "": self.repo, f"commits/{HEAD}": self.commit,
+                    "pulls/182/reviews": self.posted, "branches/master/protection": protection(),
+                    "/graphql": self.settings,
+                }
+                responses[lookup] = fixture
+
+                def api(endpoint, data=None):
+                    if endpoint == f"statuses/{MERGE}":
+                        states[data["context"]] = data["state"]
+                        return {}
+                    value = responses[endpoint]
+                    if isinstance(value, Exception):
+                        raise value
+                    return value
+
+                with (
+                    self.subTest(case=name, ci=ci),
+                    patch.dict(os.environ, self.environment),
+                    patch.object(publisher, "github", side_effect=api) as mocked,
+                ):
+                    with self.assertRaises((review.ReviewHold, OSError, ValueError, AttributeError, IncompleteRead)):
+                        publisher.publish("182", HEAD, BASE, job, json.dumps(self.record), ci, MERGE)
+                    self.assertEqual(states, expected)
+                    self.assertEqual(
+                        [call.args[0] for call in mocked.call_args_list if call.args[0].startswith("statuses/")],
+                        [f"statuses/{MERGE}", f"statuses/{MERGE}"],
+                    )
 
     def test_false_or_absent_squash_permission_keeps_statuses_pending(self):
         for field in (None, False):

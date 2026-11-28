@@ -2,6 +2,7 @@
 import html
 import json
 import os
+from http.client import HTTPException
 from pathlib import Path
 import sys
 from urllib import error, request
@@ -127,14 +128,16 @@ def publish(review_number, head, base, job_result, record, ci_result, merge_sha)
         raise ReviewHold("GitHub's current PR merge candidate was not verified by CI.")
     passed = result["verdict"] == "PASS"
     ci_passed = ci_result == "success"
+    not_ready = "Required GitHub branch protection or auto-merge is not configured"
+    hold_reason = "Enable native auto-merge and require both App statuses and zero approvals on master."
     try:
         protection = github("branches/master/protection")
         protection_ready = safe_to_merge(merge_settings(), protection, int(os.environ["REVIEW_APP_ID"]))
-    except error.HTTPError as exc:
-        if exc.code != 404:  # The rule may be absent during initial setup.
-            raise
+    except (ReviewHold, OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
+        # Refresh the statuses for this candidate even when its policy cannot be verified.
         protection_ready = False
-    not_ready = "Required GitHub branch protection or auto-merge is not configured"
+        not_ready = "Could not verify GitHub branch protection or repository merge settings"
+        hold_reason = not_ready + ". Required checks are held."
     github(f"statuses/{merge_sha}", {
         "context": "task-346/ci",
         "state": ("success" if protection_ready else "pending") if ci_passed else "failure",
@@ -148,7 +151,7 @@ def publish(review_number, head, base, job_result, record, ci_result, merge_sha)
         "target_url": posted["html_url"],
     })
     if not protection_ready:
-        raise ReviewHold("Enable native auto-merge and require both App statuses and zero approvals on master.")
+        raise ReviewHold(hold_reason)
     return passed and ci_passed
 
 
