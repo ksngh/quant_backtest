@@ -58,22 +58,27 @@ def require_base_binding(reviewed_head, reviewed_base):
         raise ValueError("The reviewed head is not bound to the reviewed CI base.")
 
 
+def applies_to_run(run, number, reviewed_head):
+    return run["display_title"] == f"Task CI #{number}" and (
+        run["event"] in {"pull_request_target", "workflow_dispatch"}
+        or (number == 197 and run["event"] == "pull_request" and run["head_sha"] == reviewed_head)
+    )
+
+
 def standalone_ci_state(number, reviewed_head, candidate):
+    workflow = api("actions/workflows/task-ci.yml/runs?per_page=100")
+    latest = next((run for run in workflow["workflow_runs"] if applies_to_run(run, number, reviewed_head)), None)
+    if latest is None or latest["status"] != "completed":
+        return None
+    if latest["conclusion"] != "success":
+        return "failure"
+
     status = api(f"commits/{candidate}/status")
     ci = next((item for item in status["statuses"] if item["context"] == CI_CONTEXT), None)
     if ci is None or (ci.get("creator") or {}).get("login") != CI_APP_LOGIN:
         return None
     target = re.fullmatch(rf"https://github\.com/{REPO}/actions/runs/([0-9]+)", ci.get("target_url") or "")
-    if target is None:
-        return None
-    run = api(f"actions/runs/{target[1]}")
-    if run["path"].partition("@")[0] != ".github/workflows/task-ci.yml" or run["display_title"] != f"Task CI #{number}":
-        return None
-    if run["event"] not in {"pull_request_target", "workflow_dispatch"} and not (
-        number == 197 and run["event"] == "pull_request" and run["head_sha"] == reviewed_head
-    ):
-        return None
-    if ci["state"] == "success" and run["conclusion"] != "success":
+    if target is None or int(target[1]) != latest["id"]:
         return None
     return ci["state"]
 
@@ -99,6 +104,8 @@ def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge, *, w
 
     if not protection_ready(api("branches/master/protection")):
         raise ValueError("Required CI or branch protections have changed.")
+    if standalone_ci_state(number, reviewed_head, reviewed_merge) != "success":
+        raise ValueError("The latest standalone CI result changed before merge.")
     require_current_candidate(number, reviewed_head, reviewed_base, reviewed_merge)
     # GitHub matches the head and enforces the App gate on the current candidate.
     # That App cannot pass a different base for this immutable head.
