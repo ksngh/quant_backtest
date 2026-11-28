@@ -280,6 +280,29 @@ class TaskCITests(unittest.TestCase):
 
 
 class ReviewedMergeTests(unittest.TestCase):
+    def test_only_a_standalone_app_ci_run_can_authorize_merge(self):
+        status = {"statuses": [{
+            "context": merge.CI_CONTEXT, "state": "success",
+            "creator": {"login": merge.CI_APP_LOGIN},
+            "target_url": f"https://github.com/{merge.REPO}/actions/runs/123",
+        }]}
+        run = {
+            "path": ".github/workflows/task-ci.yml", "event": "workflow_dispatch",
+            "display_title": "Task CI #197", "conclusion": "success",
+        }
+        for evidence, expected in (
+            (run, "success"),
+            (run | {"path": ".github/workflows/task-review.yml"}, None),
+            (run | {"conclusion": None}, None),
+            (run | {"display_title": "Task CI #198"}, None),
+        ):
+            with self.subTest(evidence=evidence), patch.object(merge, "api", side_effect=[status, evidence]):
+                self.assertEqual(merge.standalone_ci_state(197, HEAD, MERGE), expected)
+        unsigned = {"statuses": [status["statuses"][0] | {"creator": {"login": "another-app[bot]"}}]}
+        with patch.object(merge, "api", return_value=unsigned) as api:
+            self.assertIsNone(merge.standalone_ci_state(197, HEAD, MERGE))
+            api.assert_called_once()
+
     def test_merge_requires_the_immutable_base_binding(self):
         for trailers in ("", f"Task-CI-Base: {BASE}", f"Task-CI-Base: {HEAD}\nTask-CI-Base: {BASE}"):
             with self.subTest(trailers=trailers), patch.object(
@@ -309,13 +332,12 @@ class ReviewedMergeTests(unittest.TestCase):
         current = {"state": "open", "draft": False, "mergeable": True, "user": {"login": merge.OWNER},
                    "head": {"sha": HEAD, "repo": {"full_name": merge.REPO}},
                    "base": {"ref": "master", "sha": BASE}, "merge_commit_sha": MERGE}
-        passed = {"statuses": [{"context": merge.CI_CONTEXT, "state": "success"}]}
         branch = {"commit": {"sha": BASE}}
-        pending = {"statuses": [{"context": merge.CI_CONTEXT, "state": "pending"}]}
-        replies = [protected, current, branch, pending, current, branch, passed, protected, current, branch]
+        replies = [protected, current, branch, current, branch, protected, current, branch]
         with (
             patch.object(merge, "api", side_effect=replies),
             patch.object(merge, "require_base_binding") as binding,
+            patch.object(merge, "standalone_ci_state", side_effect=["pending", "success"]),
             patch.object(merge.time, "sleep") as sleep,
             patch.object(merge.subprocess, "run") as cli,
         ):
@@ -324,31 +346,32 @@ class ReviewedMergeTests(unittest.TestCase):
         sleep.assert_called_once_with(15)
         self.assertEqual(cli.call_args.args[0][-2:], ["--match-head-commit", HEAD])
         self.assertNotIn("--auto", cli.call_args.args[0])
-        for replies in (
-            [protected, current | {"head": {"sha": MERGE}}],
-            [protected, current | {"base": {"ref": "master", "sha": HEAD}}],
-            [protected, current | {"user": {"login": "outside-author"}}],
-            [protected, current | {"head": {"sha": HEAD, "repo": {"full_name": "fork/quant_backtest"}}}],
-            [protected, current, branch, passed, protected,
-             current | {"base": {"ref": "other-branch", "sha": BASE}}],
-            [protected, current | {"merge_commit_sha": HEAD}],
-            [protected, current, {"commit": {"sha": HEAD}}],
-            [protected, current, branch, passed, protected, current | {"merge_commit_sha": HEAD}],
-            [protected, current, branch, passed, protected, current, {"commit": {"sha": HEAD}}],
-            [protected, current, branch, pending],
-            [protected | {"required_status_checks": None}],
-            [protected | {"required_conversation_resolution": {"enabled": False}}],
-            [protected | {"required_pull_request_reviews":
-                protected["required_pull_request_reviews"] | {"require_code_owner_reviews": True}}],
-            [protected | {"required_pull_request_reviews":
-                protected["required_pull_request_reviews"] | {"require_last_push_approval": True}}],
-            [protected, current, branch, {"statuses": [{"context": merge.CI_CONTEXT, "state": "failure"}]}],
-            [protected, current, branch, passed, protected | {"required_status_checks": None}],
+        for replies, state in (
+            ([protected, current | {"head": {"sha": MERGE}}], None),
+            ([protected, current | {"base": {"ref": "master", "sha": HEAD}}], None),
+            ([protected, current | {"user": {"login": "outside-author"}}], None),
+            ([protected, current | {"head": {"sha": HEAD, "repo": {"full_name": "fork/quant_backtest"}}}], None),
+            ([protected, current, branch, protected, current | {"base": {"ref": "other-branch", "sha": BASE}}],
+             "success"),
+            ([protected, current | {"merge_commit_sha": HEAD}], None),
+            ([protected, current, {"commit": {"sha": HEAD}}], None),
+            ([protected, current, branch, protected, current | {"merge_commit_sha": HEAD}], "success"),
+            ([protected, current, branch, protected, current, {"commit": {"sha": HEAD}}], "success"),
+            ([protected, current, branch], "pending"),
+            ([protected | {"required_status_checks": None}], None),
+            ([protected | {"required_conversation_resolution": {"enabled": False}}], None),
+            ([protected | {"required_pull_request_reviews":
+                protected["required_pull_request_reviews"] | {"require_code_owner_reviews": True}}], None),
+            ([protected | {"required_pull_request_reviews":
+                protected["required_pull_request_reviews"] | {"require_last_push_approval": True}}], None),
+            ([protected, current, branch], "failure"),
+            ([protected, current, branch, protected | {"required_status_checks": None}], "success"),
         ):
             with (
                 self.subTest(replies=replies),
                 patch.object(merge, "api", side_effect=replies),
                 patch.object(merge, "require_base_binding"),
+                patch.object(merge, "standalone_ci_state", return_value=state),
                 patch.object(merge.subprocess, "run") as cli,
             ):
                 with self.assertRaises(ValueError):

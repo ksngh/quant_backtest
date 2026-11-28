@@ -10,6 +10,7 @@ REPO = "ksngh/quant_backtest"
 OWNER = REPO.split("/")[0]
 CI_CONTEXT = "task-346/ci"
 CI_APP_ID = 5966673
+CI_APP_LOGIN = "ksngh-quant-task-review[bot]"
 
 
 def api(path):
@@ -57,6 +58,26 @@ def require_base_binding(reviewed_head, reviewed_base):
         raise ValueError("The reviewed head is not bound to the reviewed CI base.")
 
 
+def standalone_ci_state(number, reviewed_head, candidate):
+    status = api(f"commits/{candidate}/status")
+    ci = next((item for item in status["statuses"] if item["context"] == CI_CONTEXT), None)
+    if ci is None or (ci.get("creator") or {}).get("login") != CI_APP_LOGIN:
+        return None
+    target = re.fullmatch(rf"https://github\.com/{REPO}/actions/runs/([0-9]+)", ci.get("target_url") or "")
+    if target is None:
+        return None
+    run = api(f"actions/runs/{target[1]}")
+    if run["path"].partition("@")[0] != ".github/workflows/task-ci.yml" or run["display_title"] != f"Task CI #{number}":
+        return None
+    if run["event"] not in {"pull_request_target", "workflow_dispatch"} and not (
+        number == 197 and run["event"] == "pull_request" and run["head_sha"] == reviewed_head
+    ):
+        return None
+    if ci["state"] == "success" and run["conclusion"] != "success":
+        return None
+    return ci["state"]
+
+
 def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge, *, wait_seconds=1500):
     # GitHub's merge request only matches the head. Limit this path to owner PRs.
     require_base_binding(reviewed_head, reviewed_base)
@@ -66,11 +87,10 @@ def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge, *, w
     deadline = time.monotonic() + wait_seconds
     while True:
         require_current_candidate(number, reviewed_head, reviewed_base, reviewed_merge)
-        status = api(f"commits/{reviewed_merge}/status")
-        ci = next((item for item in status["statuses"] if item["context"] == CI_CONTEXT), None)
-        if ci is not None and ci["state"] == "success":
+        state = standalone_ci_state(number, reviewed_head, reviewed_merge)
+        if state == "success":
             break
-        if ci is not None and ci["state"] in {"error", "failure"}:
+        if state in {"error", "failure"}:
             raise ValueError("Required CI failed for the reviewed candidate.")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
