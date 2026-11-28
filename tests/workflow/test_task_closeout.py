@@ -246,6 +246,9 @@ class TaskCITests(unittest.TestCase):
         self.assertIn("needs.task-ci.outputs.base_binding == needs.task-ci.outputs.base", publisher)
         self.assertIn('test -z "$BASE_BINDING" || test "$BASE_BINDING" = "$PR_BASE"', publisher)
         self.assertIn("-f context=task-346/ci", publisher)
+        self.assertIn('publish_status "$MERGE_SHA"', publisher)
+        self.assertIn('if [ "$BASE_BINDING" = "$PR_BASE" ]; then', publisher)
+        self.assertIn('publish_status "$PR_HEAD"', publisher)
 
     def test_secret_check_preserves_history_and_the_scanner_pin(self):
         workflow = (ROOT / ".github/workflows/task-ci.yml").read_text()

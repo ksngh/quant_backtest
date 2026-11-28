@@ -191,11 +191,22 @@ jobs:
             echo 'Tests ran for a stacked PR. The master status policy does not apply.'
             exit 0
           fi
-          jq -e --arg base "$PR_BASE" --arg head "$PR_HEAD" --arg merge "$MERGE_SHA" \
-            '.state == "open" and .base.sha == $base and .head.sha == $head and .merge_commit_sha == $merge' \
-            <<< "$current" >/dev/null
+          is_current() {
+            jq -e --arg base "$PR_BASE" --arg head "$PR_HEAD" --arg merge "$MERGE_SHA" \
+              '.state == "open" and .base.ref == "master" and .base.sha == $base and
+               .head.sha == $head and .merge_commit_sha == $merge' >/dev/null
+          }
+          is_current <<< "$current"
           state=failure
           if [ "$CI_RESULT" = success ]; then state=success; fi
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$MERGE_SHA" \
-            -f context=task-346/ci -f state="$state" -f description="Standalone Task CI" \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" >/dev/null
+          publish_status() {
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$1" \
+              -f context=task-346/ci -f state="$state" -f description="Standalone Task CI" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" >/dev/null
+          }
+          publish_status "$MERGE_SHA"
+          # GitHub can evaluate the protected check on the head at merge time.
+          if [ "$BASE_BINDING" = "$PR_BASE" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | is_current
+            publish_status "$PR_HEAD"
+          fi
