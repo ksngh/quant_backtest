@@ -334,6 +334,7 @@ class PublicationTests(unittest.TestCase):
         }
         self.pr = {"state": "open", "draft": False, "head": {"sha": HEAD},
                    "base": {"sha": BASE, "ref": "master"}}
+        self.associated = [self.pr | {"number": 182}]
         self.posted = {"state": "COMMENTED", "commit_id": HEAD, "html_url": "https://github.example/review/27"}
         self.record = {"sha": HEAD, "base": BASE, "number": 182, "verdict": "PASS", "evidence": ["Observed <evidence>."], "findings": []}
 
@@ -365,18 +366,18 @@ class PublicationTests(unittest.TestCase):
     def test_successful_status_follows_dedicated_pr_review_at_same_head(self):
         with (
             patch.dict(os.environ, self.environment),
-            patch.object(publisher, "github", side_effect=[self.pr, self.posted, {}, {}, protection(), {"allow_squash_merge": True}]) as api,
+            patch.object(publisher, "github", side_effect=[self.pr, self.associated, self.posted, {}, {}, protection(), {"allow_squash_merge": True}]) as api,
         ):
             publisher.publish("182", HEAD, BASE, "success", json.dumps(self.record), "success")
         calls = api.call_args_list
-        endpoint, comment = calls[1].args
+        endpoint, comment = calls[2].args
         self.assertEqual(endpoint, "pulls/182/reviews")
         self.assertEqual(comment["event"], "COMMENT")
         self.assertEqual(comment["commit_id"], HEAD)
         self.assertIn("Observed &lt;evidence&gt;.", comment["body"])
-        self.assertEqual(calls[2].args[1]["context"], "task-346/ci")
-        self.assertEqual(calls[2].args[1]["state"], "success")
-        endpoint, status = calls[3].args
+        self.assertEqual(calls[3].args[1]["context"], "task-346/ci")
+        self.assertEqual(calls[3].args[1]["state"], "success")
+        endpoint, status = calls[4].args
         self.assertEqual(endpoint, f"statuses/{HEAD}")
         self.assertEqual(status["state"], "success")
         self.assertEqual(status["target_url"], self.posted["html_url"])
@@ -393,24 +394,24 @@ class PublicationTests(unittest.TestCase):
             with (
                 self.subTest(record=record, job=job),
                 patch.dict(os.environ, self.environment),
-                patch.object(publisher, "github", side_effect=[self.pr, self.posted, {}, {}]) as api,
+                patch.object(publisher, "github", side_effect=[self.pr, self.associated, self.posted, {}, {}]) as api,
             ):
                 self.assertFalse(publisher.publish("182", HEAD, BASE, job, record, "success"))
                 self.assertEqual(api.call_args.args[1]["state"], "failure")
-                self.assertIn(verdict, api.call_args_list[1].args[1]["body"])
+                self.assertIn(verdict, api.call_args_list[2].args[1]["body"])
 
     def test_passing_review_cannot_enable_merge_after_ci_failure(self):
         with (
             patch.dict(os.environ, self.environment),
-            patch.object(publisher, "github", side_effect=[self.pr, self.posted, {}, {}]) as api,
+            patch.object(publisher, "github", side_effect=[self.pr, self.associated, self.posted, {}, {}]) as api,
         ):
             self.assertFalse(publisher.publish("182", HEAD, BASE, "success", json.dumps(self.record), "failure"))
-            self.assertEqual(api.call_args_list[2].args[1]["state"], "failure")
+            self.assertEqual(api.call_args_list[3].args[1]["state"], "failure")
 
     def test_missing_branch_protection_blocks_even_two_passing_statuses(self):
         with (
             patch.dict(os.environ, self.environment),
-            patch.object(publisher, "github", side_effect=[self.pr, self.posted, {}, {}, {}, {"allow_squash_merge": True}]),
+            patch.object(publisher, "github", side_effect=[self.pr, self.associated, self.posted, {}, {}, {}, {"allow_squash_merge": True}]),
         ):
             with self.assertRaisesRegex(review.ReviewHold, "master branch"):
                 publisher.publish("182", HEAD, BASE, "success", json.dumps(self.record), "success")
@@ -422,9 +423,16 @@ class PublicationTests(unittest.TestCase):
             api.assert_called_once_with("pulls/182")
         with (
             patch.dict(os.environ, self.environment),
-            patch.object(publisher, "github", side_effect=[self.pr, self.posted | {"commit_id": BASE}]) as api,
+            patch.object(publisher, "github", side_effect=[self.pr, self.associated, self.posted | {"commit_id": BASE}]) as api,
         ):
             with self.assertRaises(review.ReviewHold):
+                publisher.publish("182", HEAD, BASE, "success", json.dumps(self.record), "success")
+            self.assertEqual(api.call_count, 3)
+
+    def test_two_open_prs_sharing_a_head_are_held(self):
+        another = self.pr | {"number": 183}
+        with patch.object(publisher, "github", side_effect=[self.pr, [*self.associated, another]]) as api:
+            with self.assertRaisesRegex(review.ReviewHold, "exactly one"):
                 publisher.publish("182", HEAD, BASE, "success", json.dumps(self.record), "success")
             self.assertEqual(api.call_count, 2)
 

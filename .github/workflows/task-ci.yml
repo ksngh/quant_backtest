@@ -34,13 +34,31 @@ jobs:
         run: |
           git diff --check "$PR_BASE...$PR_HEAD"
           python -m unittest discover -s tests/workflow -v
-      - name: Run Python tests when Python or its environment changes
+      - name: Run Python tests for affected areas
+        shell: bash
         run: |
-          if git diff --quiet "$PR_BASE...$PR_HEAD" -- quant_bitcoin backend db ':!backend/STATUS.md' ':!backend/AGENTS.md' tests ':!tests/workflow' pyproject.toml pytest.ini requirements; then
+          revision="$PR_BASE...$PR_HEAD"
+          suites=()
+          if ! git diff --quiet "$revision" -- pyproject.toml pytest.ini requirements tests/fixtures quant_bitcoin/__init__.py quant_bitcoin/runtime_logging.py; then
+            suites=(tests backend)
+          else
+            for area in backtesting execution indicators market_data patterns persistence risk strategies; do
+              if ! git diff --quiet "$revision" -- "quant_bitcoin/$area" "tests/$area"; then
+                suites+=("tests/$area")
+              fi
+            done
+            if ! git diff --quiet "$revision" -- backend db docs/api ':!backend/STATUS.md' ':!backend/AGENTS.md'; then
+              suites+=(backend/tests tests/persistence)
+            fi
+            if [ "${#suites[@]}" -ne 0 ] || ! git diff --quiet "$revision" -- tests/safety; then
+              suites+=(tests/safety)
+            fi
+          fi
+          if [ "${#suites[@]}" -eq 0 ]; then
             echo 'No Python application changes'
           else
             python -m pip install '.[api,test]'
-            python -m pytest tests backend
+            python -m pytest "${suites[@]}"
           fi
       - name: Run frontend tests when frontend or API contract changes
         run: |

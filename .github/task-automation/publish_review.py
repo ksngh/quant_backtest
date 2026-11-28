@@ -71,6 +71,13 @@ def publish(review_number, head, base, job_result, record, ci_result):
     ):
         print("PR closed, became a draft or advanced before publication.")
         return
+    associated = github(f"commits/{head}/pulls?per_page=100")
+    candidates = {
+        item["number"] for item in associated
+        if item["state"] == "open" and item["head"]["sha"] == head and item["base"]["ref"] == "master"
+    }
+    if len(associated) >= 100 or candidates != {int(review_number)}:
+        raise ReviewHold("The evaluated head must identify exactly one current PR on master.")
     result = outcome(review_number, head, base, job_result, record)
     lines = [f"{result['verdict']} for {head}", "", "Evidence", *result["evidence"]]
     if result["findings"]:
