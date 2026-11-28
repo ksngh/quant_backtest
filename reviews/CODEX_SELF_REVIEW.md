@@ -9,13 +9,14 @@
 # Requirement Match
 
 - Did the change satisfy the clean requirement?
-- Did I document assumptions?
+- Did I clarify material ambiguity and record only the agreed decision?
 - Did I meet the acceptance criteria?
 
 # Status Tracking
 
 - Did I read `STATUS.md`?
-- Did I update `STATUS.md` if the project state changed?
+- As worker, did I record changes, exact checks, outcomes and blockers in the task?
+- As integrator, did I verify combined acceptance and reconcile the root ledgers while preserving other open work?
 - Did I avoid marking uncertain items as complete?
 
 # Role Ownership

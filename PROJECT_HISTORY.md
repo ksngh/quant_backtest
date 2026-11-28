@@ -24,6 +24,8 @@ Older history is preserved in fixed 50-task segmented archives:
 
 - 2026-06-01: Completed Task 303 `DAILY_REPORT_INTERPRETATION_STYLE_WORKFLOW_REVISION`. Updated `docs/blog/DAILY_REPORT_TEMPLATE.md`, `docs/blog/DAILY_REPORT_STYLE.md`, `docs/blog/daily_report_workflow.md`, `docs/blog/agent_handoff_prompt.md`, `docs/blog/backtest_report_data_rules.md`, and `docs/blog/image_generation_prompt.md` so future Korean daily reports avoid awkward setup/result/conclusion phrasing, omit absent pattern/filter/artifact mentions by default, move missing interval coverage such as unavailable `5m` local candles to limitations or next improvements, include available market context in representative win/loss trade descriptions, and make the interpretation section synthesize experiment intent, observed results, likely causes, and next improvements. No report artifact rewrite, backtest execution, parameter tuning/search, strategy/code change, candle backfill, DB mutation, image generation, frontend/backend/API change, live trading behavior, exchange endpoint behavior, secret, or `.env` change was added.
 
+- 2026-11-28: Completed Task 336. Revised task intake, templates and reviews for clarification, normalized decision records, single-module scope and integrator-owned status updates. Verified the workflow against single-module and cross-module examples.
+
 ## Active Historical Notes
 
 - Live trading approval/credential policy/endpoint allowlist/kill-switch design remains unresolved and blocks Task 138.

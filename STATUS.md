@@ -1,22 +1,22 @@
 # Project Status
 
 ## Current Overall Phase
-Phase 442: Task 325 backfill 4h interval support completed (2026-06-03).
+Task 336 workflow update complete in this worktree (2026-11-28).
 
 ## Current Step
-Completed the narrow Task 325 implementation for adding `4h` to the Binance public REST candle backfill interval path.
+Planning, module handoff and integration instructions are aligned for future tasks.
 
 ## Current Goal
-Prepare for owner review of Task 325. If actual `4h` candles should be populated in PostgreSQL, create or assign a separate bounded data-backfill execution task.
+Use the revised template on the next assigned task.
 
-## Current Active Task
-None.
+## Current Active Tasks
+None in this worktree.
 
 ## Last Completed Step (Short)
-Completed Task 325 `BACKFILL_4H_INTERVAL_SUPPORT`. Added `4h` to the shared Binance public REST kline interval allowlist, updated README supported interval docs, and updated focused fake-backed market-data tests for downloader validation, backfill request dispatch, interval duration, interval-list parsing, multi-interval runner/CLI dispatch, CLI help, and `4h` continuity. Verification passed (`68` focused tests, `124` full market-data tests, py_compile, diff check, contract grep, and safety grep). No real DB backfill execution, DB mutation, strategy-context wiring, strategy/backtest execution, live trading behavior, exchange order/account/private endpoint behavior, secret, or `.env` change was added.
+Task 336 established clarification before task finalization, normalized requirement records, single-module implementation against a shared spec when needed, and integrator-owned root ledgers.
 
 ## Recommended Next Step
-Recommended next step: if the owner wants actual data loaded, create a separate bounded data-backfill execution task for `BTCUSDT` `4h` candles. Task 265 remains the broader `1h`/`4h` strategy-context task.
+Select the next task with the owner. The existing bounded 4h candle load and broader Task 265 strategy-context work remain separate candidates.
 
 ## Current Blockers (Short)
 - Task 325 note: completed. `quant-bitcoin-binance-backfill --interval 4h` and multi-interval inputs containing `4h` are now accepted by the Binance public REST candle backfill path. The task did not run a real DB backfill or wire higher-timeframe strategy context; Task 265 remains the broader context task.
@@ -88,6 +88,7 @@ Recommended next step: if the owner wants actual data loaded, create a separate 
 - Testnet signed order request code exists only in the explicit execution client and is covered by fake-HTTP tests; live order execution remains disabled.
 
 ## Focused Context Pointers
+- Latest workflow task: `tasks/TASK_336_PARALLEL_TASK_PLANNING_AND_INTEGRATION.md`
 - Historical/completed ledger: `PROJECT_HISTORY.md`
 - Future/deferred candidate work: `BACKLOG.md`
 - Backend area status: `backend/STATUS.md`

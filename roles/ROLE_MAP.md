@@ -2,7 +2,7 @@
 
 | Role | Owns | Must Not Own |
 | --- | --- | --- |
-| Requirement Owner | raw requirement, clean requirement, user goal, acceptance criteria | implementation details, trading execution |
+| Requirement Owner | clarified requirement and decisions, user goal, acceptance criteria | implementation details, trading execution |
 | Architect | architecture boundaries, responsibility ownership, data contracts | hidden scope expansion, unrequested frameworks |
 | Implementer | assigned task implementation only | unrelated files, future-phase features |
 | Test Designer | required tests, test data, verification commands | production behavior, live exchange calls |

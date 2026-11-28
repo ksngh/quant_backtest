@@ -13,7 +13,6 @@
 
 For each requirement, Codex should identify:
 
-- raw requirement
 - clean requirement
 - owner role
 - supporting roles
@@ -26,7 +25,6 @@ For each requirement, Codex should identify:
 
 # Example: RSI Strategy
 
-- Raw requirement: Implement RSI strategy.
 - Clean requirement: Create strategy logic that calculates RSI and returns BUY, SELL, or HOLD.
 - Owner role: Strategy.
 - Supporting roles: Test Designer.
@@ -39,7 +37,6 @@ For each requirement, Codex should identify:
 
 # Example: Binance Candle Downloader
 
-- Raw requirement: Fetch Binance candles.
 - Clean requirement: Fetch historical candles and normalize them to the standard candle schema.
 - Owner role: Market Data Provider.
 - Supporting roles: Configuration, Test Designer.
@@ -52,7 +49,6 @@ For each requirement, Codex should identify:
 
 # Example: Basic Backtest
 
-- Raw requirement: Run basic backtest.
 - Clean requirement: Iterate through historical candles, call a strategy, simulate trades, and return a basic result.
 - Owner role: Backtest Engine.
 - Supporting roles: Strategy, Market Data Provider, Test Designer.
@@ -65,7 +61,6 @@ For each requirement, Codex should identify:
 
 # Example: Paper Trader
 
-- Raw requirement: Add paper trader.
 - Clean requirement: Record fake BUY and SELL actions from signals and ignore HOLD.
 - Owner role: Execution.
 - Supporting roles: Test Designer.

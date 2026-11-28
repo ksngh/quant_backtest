@@ -4,7 +4,7 @@ PR review verifies that a task is complete, scoped, tested, safe, and consistent
 
 # Review Steps
 
-1. Read requirement file.
+1. Read the agreed requirement and the referenced shared spec, where applicable.
 2. Read task file.
 3. Inspect changed files.
 4. Check task scope.
@@ -12,7 +12,7 @@ PR review verifies that a task is complete, scoped, tested, safe, and consistent
 6. Check architecture boundaries.
 7. Check tests.
 8. Check safety.
-9. Check docs/decision updates.
+9. Check the worker handoff. At integration, verify combined behavior and reconcile the root ledgers without closing unrelated or unverified work.
 10. Approve, request changes, or create follow-up task.
 
 # Required PR Summary
