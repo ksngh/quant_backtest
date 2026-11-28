@@ -51,6 +51,9 @@ jobs:
             jq -e '.state == "open"' <<< "$metadata" >/dev/null
             PR_BASE="$(jq -er .base.sha <<< "$metadata")"
             PR_HEAD="$(jq -er .head.sha <<< "$metadata")"
+            if [ "$(jq -r .base.ref <<< "$metadata")" = master ]; then
+              test "$GITHUB_SHA" = "$PR_BASE"
+            fi
           fi
           [[ "$PR_BASE" =~ ^[a-f0-9]{40}$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]
           mkdir proposed
@@ -197,6 +200,7 @@ jobs:
                .head.sha == $head and .merge_commit_sha == $merge' >/dev/null
           }
           is_current <<< "$current"
+          test "$GITHUB_SHA" = "$PR_BASE"
           state=failure
           if [ "$CI_RESULT" = success ]; then state=success; fi
           publish_status() {

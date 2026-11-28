@@ -231,6 +231,8 @@ class TaskCITests(unittest.TestCase):
         self.assertIn("github.event.action == 'edited' && !github.event.changes.base", tests)
         self.assertIn("Task CI metadata edit #{0}", tests)
         self.assertIn("workflow_dispatch:", tests)
+        metadata = tests.split('metadata="$(curl -fsS', 1)[1].split('mkdir proposed', 1)[0]
+        self.assertIn('test "$GITHUB_SHA" = "$PR_BASE"', metadata)
         self.assertIn("permissions: {}", tests)
         self.assertNotIn("${{ secrets.", tests)
         self.assertIn('test "$merge_sha" = "$PR_MERGE"', tests)
@@ -243,6 +245,7 @@ class TaskCITests(unittest.TestCase):
         self.assertNotIn("checkout", publisher)
         self.assertIn("github.event_name == 'pull_request_target'", publisher)
         self.assertIn(".merge_commit_sha == $merge", publisher)
+        self.assertIn('test "$GITHUB_SHA" = "$PR_BASE"', publisher)
         self.assertIn("needs.task-ci.outputs.base_binding == needs.task-ci.outputs.base", publisher)
         self.assertIn('test -z "$BASE_BINDING" || test "$BASE_BINDING" = "$PR_BASE"', publisher)
         self.assertIn("-f context=task-346/ci", publisher)
