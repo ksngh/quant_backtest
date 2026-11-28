@@ -228,6 +228,8 @@ class TaskCITests(unittest.TestCase):
         self.assertIn("pull_request_target:\n    branches: [master]", tests)
         self.assertIn("types: [opened, reopened, synchronize, ready_for_review, edited]", tests)
         self.assertIn("github.event.action != 'edited' || github.event.changes.base", tests)
+        self.assertIn("github.event.action == 'edited' && !github.event.changes.base", tests)
+        self.assertIn("Task CI metadata edit #{0}", tests)
         self.assertIn("workflow_dispatch:", tests)
         self.assertIn("permissions: {}", tests)
         self.assertNotIn("${{ secrets.", tests)
@@ -296,6 +298,8 @@ class ReviewedMergeTests(unittest.TestCase):
             ([passing_run | {"id": 124, "conclusion": "failure"}], "failure"),
             ([passing_run | {"id": 124}], None),
             ([passing_run | {"id": 124, "display_title": "Task CI #198"}], "success"),
+            ([passing_run | {"id": 124, "display_title": "Task CI metadata edit #197",
+                             "event": "pull_request_target", "conclusion": "skipped"}], "success"),
         ):
             with self.subTest(refreshed=refreshed), patch.object(
                 merge, "api", side_effect=[{"workflow_runs": [*refreshed, passing_run]}, status],

@@ -1,5 +1,8 @@
 name: Task CI
-run-name: 'Task CI #${{ github.event.pull_request.number || inputs.pr_number }}'
+run-name: >-
+  ${{ github.event.action == 'edited' && !github.event.changes.base
+      && format('Task CI metadata edit #{0}', github.event.pull_request.number)
+      || format('Task CI #{0}', github.event.pull_request.number || inputs.pr_number) }}
 
 on:
   pull_request:
