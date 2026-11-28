@@ -40,10 +40,11 @@ Task 345의 `verify-and-evaluate-task`를 작업 종료 검증에 재사용한�
 
 - Codex `Stop`은 턴 종료 이벤트다. 할당 작업과 종료 검증 증거, 게시 대상 브랜치와 검증 대상 커밋을 확인할 수 있을 때만 PR 생성 절차를 이어간다. 답변, 중간 보고, 실패·미검증 상태, 별도 작업 변경이 섞인 경우에는 게시하지 않는다. 같은 작업으로 재실행하면 기존 PR을 재사용하고 훅 반복 호출을 끝낸다.
 - 기본 브랜치와 PR 커밋 사이의 diff가 태스크 범위와 일치해야 한다. 필수 인수 조건과 검사가 모두 통과해야 한다. 네 관점 평가에는 근거를 붙이고, 확인할 수 없는 필수 항목은 보류한다. 권고 수준의 형식·효율 의견은 PR에 기록한다.
-- PR 열림·재열림·새 커밋 이벤트에서 GitHub 검토와 CI를 실행한다. 필수 검사에는 변경 영역에 해당하는 테스트, 계약·문서 일관성, 비밀값·`.env`·실거래 경계 확인을 포함한다. PR 작성자와 다른 평가 에이전트가 최신 커밋에서 요구사항·역할·아키텍처·계약 위반 및 회귀를 확인한다. 전용 App이 해당 커밋에 대한 판정과 근거를 PR 리뷰에 남긴 뒤에만 해당 커밋의 필수 리뷰 상태를 성공으로 게시한다.
-- 모든 변경은 최신 커밋의 필수 검사와 리뷰가 통과하고, 충돌·차단 리뷰·미해결 리뷰 대화가 해소되면 자동 머지한다. 새 커밋이 올라오면 다시 검증한다. 필수 검사 실행이 누락되거나 판정이 불명확하면 머지를 보류한다.
-- 실거래·주문 경계, 시크릿·권한, CI·훅·머지 규칙, DB 스키마·공개 계약의 변경에도 같은 필수 CI·자동 리뷰를 적용한다. 사람 승인 수는 0으로 설정한다. 리뷰 또는 필수 검사가 누락되면 보류 이유를 기록한다.
-- 자동 머지는 GitHub의 기본 브랜치 보호 규칙을 적용한다. PR 이벤트에서 리뷰·검사와 머지 권한을 최소화한다. 쓰기 권한을 가진 실행 경로에서는 PR 브랜치의 코드나 스크립트를 실행하지 않는다. PR 본문, diff 및 댓글은 검토 대상 데이터로 취급한다.
+- 기본 브랜치 대상 PR의 열림·재열림·새 커밋·준비 완료·대상 변경 시 독립 `Task CI`를 실행한다. 정확한 머지 후보에서 변경 영역 테스트, 계약·문서 일관성, 비밀값·`.env`·실거래 경계를 확인한다. 기존 App은 기본 브랜치의 검증 경로에서 후보의 테스트 상태만 게시한다.
+- PR 작성자와 다른 Codex 리뷰어가 현재 head·base·테스트 머지 SHA를 기준으로 요구사항·역할·아키텍처·계약 위반 및 회귀를 검토한다. 판정과 근거를 Codex 채팅에 기록한다.
+- 독립 리뷰와 필수 CI가 같은 후보에서 통과하고 GitHub의 보호 조건을 충족하면 Codex가 해당 head와 일치하는 squash 머지를 요청한다. 후보가 바뀌면 다시 검토하고, 필수 검사나 판정의 근거가 부족하면 보류한다.
+- 실거래·주문 경계, 시크릿·권한, CI·훅·머지 규칙, DB 스키마·공개 계약에도 같은 리뷰와 테스트 조건을 적용한다. GitHub의 필수 사람 승인 수는 0으로 유지한다.
+- 테스트 실행은 쓰기 자격 증명과 격리한다. 상태 쓰기 권한은 기본 브랜치의 게시 잡으로 한정한다. PR 본문, diff와 댓글은 검토 대상 데이터로 취급한다.
 
 # Status Tracking
 
@@ -84,7 +85,7 @@ Task 345의 `verify-and-evaluate-task`를 작업 종료 검증에 재사용한�
 
 ## Safety Tests
 
-- 비밀값·중간 커밋의 `.env`·오래된 머지 후보가 CI를 통과하지 않아야 한다. 워크플로에서 리뷰 키나 쓰기 자격 증명이 사용되지 않아야 한다.
+- 비밀값·중간 커밋의 `.env`·오래된 머지 후보가 CI를 통과하지 않아야 한다. 테스트 잡은 리뷰 키나 쓰기 자격 증명 없이 실행하고, 신뢰된 게시 잡만 테스트 상태 쓰기 권한을 사용한다.
 
 # Review Checklist
 
@@ -100,7 +101,7 @@ Task 345의 `verify-and-evaluate-task`를 작업 종료 검증에 재사용한�
 # Verification
 
 - 워크플로 테스트, YAML/Bash 검사, Gitleaks, `git diff --check`를 실행한다.
-- 실제 PR의 체크 출처, 실행 리비전과 결과, 네이티브 머지 또는 차단 상태를 기록한다.
+- 실제 PR의 체크 출처, 실행 리비전과 결과, 검토한 head의 머지 또는 차단 상태를 기록한다.
 
 # Codex Self-Review Requirement
 
@@ -120,7 +121,7 @@ Use `reviews/REVIEW_CHECKLIST.md` and `docs/06_PR_REVIEW_PROCESS.md` before merg
 - known limitations
 - recommended next task
 
-# Implementation Handoff
+# Previous implementation history
 
 - Added the Codex Stop hook, read-only PR CI, and protected-base automated review. The follow-up removes the independent approval rule and applies the same checks to every task PR.
 - Local regression tests cover protected CI, immutable task selection, stale and missing evaluations, missing receipt criteria, hidden .env path history, agreed spec loading, and closeout retries. They also cover posted evidence and verdict binding, clean and mixed worktrees, receipt and SHA matching, PR reuse, secret scanning failure, missing protection, exact check sources, zero required human approvals, and the protected checkout boundary.

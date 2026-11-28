@@ -44,4 +44,4 @@ PR review verifies that a task is complete, scoped, tested, safe, and consistent
 
 # Verified task PRs
 
-See [Task PR automation](11_TASK_PR_AUTOMATION.md) for the closeout receipt and GitHub checks. Review the exact PR revision and record findings with the task's acceptance evidence. The latest commit must pass automated review and required CI before GitHub auto-merges the PR. The same checks apply to sensitive changes.
+An independent reviewer records the head, base and GitHub test merge SHAs in Codex chat with the task's acceptance evidence and review decision. After a passing review, Codex waits for the App-sourced standalone CI result on the same candidate and submits a head-matched squash merge to GitHub. A changed candidate needs a fresh review. Apply the same checks to sensitive changes. [Task PR automation](11_TASK_PR_AUTOMATION.md)
