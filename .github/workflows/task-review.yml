@@ -8,8 +8,13 @@ on:
 permissions: {}
 
 jobs:
+  ci:
+    if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
+    permissions: {}
+    uses: ./.github/workflows/task-ci.yml
+
   review:
-    if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base) }}
+    if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -45,13 +50,15 @@ jobs:
 
   publish:
     name: Publish review verdict
-    needs: review
-    if: ${{ always() && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base) }}
+    needs: [ci, review]
+    if: ${{ always() && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     environment: task-review
+    outputs:
+      passed: ${{ steps.publish.outputs.passed }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -64,11 +71,36 @@ jobs:
           private-key: ${{ secrets.TASK_REVIEW_APP_PRIVATE_KEY }}
           permission-statuses: write
           permission-pull-requests: write
-      - name: Submit the PR review and publish its required status
+      - name: Submit the PR review and publish its required statuses
+        id: publish
         env:
           REVIEW_TOKEN: ${{ steps.reviewer.outputs.token }}
           REVIEW_RESULT: ${{ needs.review.result }}
+          CI_RESULT: ${{ needs.ci.result }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
           REVIEW_RECORD: ${{ needs.review.outputs.record }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.number }}
         run: python3 .github/task-automation/publish_review.py
+
+  merge:
+    name: Enable native auto-merge after both checks pass
+    needs: publish
+    if: ${{ needs.publish.outputs.passed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.number }}
+    steps:
+      - name: Queue the verified PR through GitHub protection rules
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.allow_auto_merge')" != true ]; then
+            echo 'Native auto-merge is disabled in repository settings.'
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$PR_HEAD"

@@ -31,13 +31,14 @@ def git(*args):
     return subprocess.check_output(["git", *args], timeout=15)
 
 
-def review_input(base, head, title):
+def review_input(base, head):
     if not SHA.fullmatch(base) or not SHA.fullmatch(head):
         raise ReviewHold("Invalid base or head SHA.")
-    match = re.match(r"^\[Task ([0-9]+)\](?:\s|$)", title)
+    subjects = git("log", "--reverse", "--format=%s", f"{base}..{head}").decode().splitlines()
+    match = re.match(r"^(?:\[Task ([0-9]+)\]|Task ([0-9]+):)", subjects[0]) if subjects else None
     if not match:
-        raise ReviewHold("The title must begin with [Task <number>].")
-    task_number = match[1]
+        raise ReviewHold("The first proposed commit must identify the assigned task as Task <number>: ...")
+    task_number = match[1] or match[2]
     task_pattern = re.compile(rf"tasks/(?:TASK_)?{task_number}_[A-Z0-9_]+\.md")
     tasks = git("ls-tree", "-r", "--name-only", head, "--", "tasks").decode().splitlines()
     matches = [path for path in tasks if task_pattern.fullmatch(path)]
@@ -45,13 +46,21 @@ def review_input(base, head, title):
         raise ReviewHold("No unique task document exists for the task number.")
 
     paths = git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}").decode().split("\0")[:-1]
-    if not paths or any(PurePosixPath(path).name.startswith(".env") for path in paths):
-        raise ReviewHold("The PR diff is empty or contains an .env file.")
-    task = git("show", f"{head}:{matches[0]}")
-    patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", f"{base}...{head}")
-    if len(task) + len(patch) > MAX_BYTES:
-        raise ReviewHold("The task and diff exceed the automatic review size limit.")
-    return {"task": task.decode(), "diff": patch.decode()}
+    history = git("log", "--format=", "--name-only", "--no-renames", "--diff-merges=separate",
+                  "-z", f"{base}..{head}").decode().split("\0")
+    if not paths or any(PurePosixPath(path).name.startswith(".env") for path in history + paths):
+        raise ReviewHold("The PR is empty or its committed changes contain an .env file.")
+    task = git("show", f"{head}:{matches[0]}").decode()
+    patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", f"{base}...{head}").decode()
+    spec_paths = set(re.findall(r"docs/(?:api|strategy|specs)/[\w./-]+\.md", task))
+    if any(path.startswith("backend/") for path in paths):
+        spec_paths.add("docs/api/API_CONTRACT.md")
+    agreed_base = git("merge-base", base, head).decode().strip()
+    specs = {path: git("show", f"{agreed_base}:{path}").decode() for path in sorted(spec_paths)}
+    proposal = {"task": task, "diff": patch, "agreed_specs": specs}
+    if len(json.dumps(proposal, ensure_ascii=False).encode()) > MAX_BYTES:
+        raise ReviewHold("The task, specs and diff exceed the automatic review size limit.")
+    return proposal
 
 
 def ask_review(key, proposal):
@@ -126,9 +135,9 @@ def main():
     pr = event["pull_request"]
     if pr["base"]["sha"] != base or pr["head"]["sha"] != head:
         raise ReviewHold("The event and checkout disagree on the review revision.")
-    proposal = review_input(base, head, pr["title"])
+    proposal = review_input(base, head)
     result = parse_verdict(ask_review(key, proposal))
-    result["sha"] = head
+    result.update(sha=head, base=base, number=event["number"])
     output = json.dumps(result)
     if len(output) > 16_000:
         raise ReviewHold("The review record exceeded the publication limit.")

@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 REPO = "ksngh/quant_backtest"
 REVIEW_STATUS = "task-346/review"
+CI_STATUS = "task-346/ci"
 VIEWS = ("Outcome", "Process", "Style", "Efficiency")
 EVIDENCE_START = "<!-- task-closeout:verification -->"
 EVIDENCE_END = "<!-- task-closeout:end -->"
@@ -59,6 +60,21 @@ def has_evidence(item, statuses):
     )
 
 
+def task_criteria(task_text):
+    required = {"Acceptance Criteria", "Required Tests", "Verification"}
+    criteria = set()
+    section = ""
+    for line in task_text.splitlines():
+        line = line.strip()
+        if line.startswith("# "):
+            section = line[2:]
+        elif section in required and line and not line.startswith(("##", "```")) and line != "Default:":
+            criteria.add(line.removeprefix("- ").removeprefix("[ ] ").removeprefix("[x] "))
+    if not criteria:
+        raise Hold("The task document must define its mandatory acceptance and verification criteria.")
+    return criteria
+
+
 def validate(receipt, branch, head):
     task = receipt.get("task")
     if (
@@ -74,6 +90,10 @@ def validate(receipt, branch, head):
     run("git", "merge-base", "--is-ancestor", base, head)
     if run("git", "rev-list", "--min-parents=2", f"{base}..{head}"):
         raise Hold("Rebase the task commits onto the verified base before publishing.")
+    first_subject, *_ = (run("git", "log", "--reverse", "--format=%s", f"{base}..{head}").splitlines() or [""])
+    task_number = Path(task).stem.removeprefix("TASK_").split("_")[0]
+    if not first_subject.startswith((f"Task {task_number}:", f"[Task {task_number}]")):
+        raise Hold("The first proposed commit must identify the assigned task.")
     changed = paths(base, head)
     manifest = receipt.get("paths")
     if not isinstance(manifest, list) or not all(isinstance(path, str) for path in manifest):
@@ -85,7 +105,10 @@ def validate(receipt, branch, head):
     ):
         raise Hold("The committed diff must match the approved paths and exclude .env files.")
     checks = receipt.get("required_checks")
-    if not isinstance(checks, list) or not checks or not all(has_evidence(check, {"PASS"}) for check in checks):
+    if not isinstance(checks, list) or not all(
+        has_evidence(check, {"PASS"}) and isinstance(check.get("criterion"), str)
+        for check in checks
+    ) or {check["criterion"] for check in checks} != task_criteria(Path(task).read_text()):
         raise Hold("Each required check and acceptance criterion needs passing evidence.")
     evaluation = receipt.get("evaluation")
     if not isinstance(evaluation, dict) or set(evaluation) != set(VIEWS) or not all(
@@ -107,7 +130,7 @@ def safe_to_arm(repo, protection, policy):
         repo.get("allow_auto_merge") is True
         and repo.get("allow_squash_merge") is True
         and checks.get("strict") is True
-        and sources.get("Task CI") == 15368  # GitHub Actions
+        and sources.get(CI_STATUS) == policy["review_app_id"]
         and sources.get(REVIEW_STATUS) == policy["review_app_id"]
         and policy["review_app_id"] != 15368
         and isinstance(reviews, dict)
@@ -123,7 +146,7 @@ def safe_to_arm(repo, protection, policy):
 
 
 def pr_body(receipt, current=""):
-    checks = "\n".join(f"- {item['evidence']}" for item in receipt["required_checks"])
+    checks = "\n".join(f"- {item['criterion']} — {item['evidence']}" for item in receipt["required_checks"])
     evaluation = "\n".join(
         f"- {view} — {item['status']}. {item['evidence']}"
         for view, item in receipt["evaluation"].items()
@@ -146,8 +169,6 @@ def publish(receipt, branch, head):
     if default != "master":
         raise Hold("The automation is configured for the master default branch.")
     branch_api = f"branches/{quote(default, safe='')}"
-    if api(branch_api)["commit"]["sha"] != receipt["base"]:
-        raise Hold("The default branch advanced. Update the task branch and verify again.")
     pr_matches = api("pulls", "-X", "GET", "-f", "state=all", "-f", f"head={REPO.split('/')[0]}:{branch}")
     if len(pr_matches) > 1 or (pr_matches and (
         pr_matches[0]["base"]["ref"] != default
@@ -157,6 +178,8 @@ def publish(receipt, branch, head):
     pr = pr_matches[0] if pr_matches else None
     if pr and pr["state"] != "open":
         return f"Existing PR {pr['html_url']} is closed. Check its disposition before retrying."
+    if api(branch_api)["commit"]["sha"] != receipt["base"]:
+        raise Hold("The default branch advanced. Update the task branch and verify again.")
     if pr and pr.get("draft"):
         return f"PR {pr['html_url']} is a draft. Mark it ready when review should begin."
     if not pr or pr["head"]["sha"] != head:
