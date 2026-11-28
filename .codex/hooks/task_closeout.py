@@ -223,7 +223,7 @@ def publish(receipt, branch, head):
     desired_body = pr_body(receipt, current_body)
     if desired_body != current_body:
         api(f"pulls/{pr['number']}", "-X", "PATCH", "-f", f"body={desired_body}")
-    return f"PR {pr['html_url']}. GitHub evaluates this PR before attempting an automatic merge."
+    return f"PR {pr['html_url']}. Task CI runs in GitHub. Review the current revision in Codex before requesting automatic merge."
 
 
 def main():

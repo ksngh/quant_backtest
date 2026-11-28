@@ -8,6 +8,14 @@
 
 2026-11-28 오너 요청. 작업 종료 시 PR 작성까지 진행하고, PR이 올라오면 훅으로 확인하고 머지하며, 승인 기준을 정한다. 후속 요청에 따라 민감 변경을 포함한 모든 PR은 최신 커밋의 자동 리뷰와 필수 CI 통과를 기준으로 반영한다.
 
+## 2026-11-29 owner decision
+
+Use a standalone GitHub Actions **Task CI** check and review the exact PR in Codex chat. Retire the GitHub model reviewer, App verdict publisher and hosted merge job. The chat requests native GitHub auto-merge on the reviewed head. GitHub enforces the required test check on the up-to-date PR.
+
+The alternatives were a CI-only App publisher, which would retain the old check name and require a write credential, and a native Actions check, which GitHub publishes directly. Use the native check as GitHub owns test evidence and merge enforcement. The author publishes the PR and a separate reviewer checks the current revision in chat. GitHub Actions runs with no write permissions or review secrets.
+
+Cutover acceptance supersedes the earlier hosted evaluation and App criteria below. Stop the old workflow, observe the standalone check on the cutover candidate, and change only the required status check list to its verified Actions check. Keep PR and strict freshness, unresolved-conversation, administrator and force-push protections. Verify native auto-merge and refresh CI for every currently open PR. Record failed checks or candidates that GitHub cannot build.
+
 # Extracted Roles
 
 - Owner role: 저장소 운영 정책과 필수 자동 검사 기준 결정.

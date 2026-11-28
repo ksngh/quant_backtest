@@ -3,41 +3,44 @@ name: Task CI
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
-  workflow_call:
-    outputs:
-      merge_sha:
-        value: ${{ jobs.task-ci.outputs.merge_sha }}
 
 permissions: {}
 
 jobs:
   task-ci:
     name: Task CI
-    # The unprivileged PR event supplies feedback for the bootstrap only.
-    if: ${{ github.event_name == 'pull_request_target' || github.event.number == 182 }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    outputs:
-      merge_sha: ${{ steps.merge_tree.outputs.sha }}
     env:
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.number }}
-      TASK_EVENT: ${{ github.event_name }}
+      PR_MERGE: ${{ github.sha }}
     steps:
       - name: Check out GitHub's proposed merge without credentials
-        id: merge_tree
+        shell: bash
         run: |
           mkdir proposed
           git -C proposed init --quiet
           git -C proposed remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git -C proposed fetch --no-tags origin "refs/pull/$PR_NUMBER/merge"
           test "$(git -C proposed show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD"
-          if [ "$TASK_EVENT" = pull_request_target ]; then
-            test "$(git -C proposed show -s --format='%(trailers:key=Task-PR,valueonly)' "$PR_HEAD")" = "$PR_NUMBER"
-          fi
+          test "$(git -C proposed rev-parse FETCH_HEAD)" = "$PR_MERGE"
           git -C proposed checkout --detach FETCH_HEAD
-          printf 'sha=%s\n' "$(git -C proposed rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check committed paths and scan for secrets
+        shell: bash
+        run: |
+          revision="$PR_BASE..$PR_HEAD"
+          git -C proposed log --format= --name-only --no-renames --diff-merges=separate -z "$revision" |
+            python3 -c 'import sys; paths = sys.stdin.buffer.read().split(bytes(1)); sys.exit("Proposed history contains a .env file." if any(p.rsplit(b"/", 1)[-1].startswith(b".env") for p in paths) else 0)'
+          git -C proposed show "$PR_BASE:.github/task-automation/gitleaks.toml" > scanner.toml
+          docker run --rm --network none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --user "$(id -u):$(id -g)" --mount "type=bind,source=$PWD/proposed,target=/repo,readonly" --workdir /repo \
+            --mount "type=bind,source=$PWD/scanner.toml,target=/scanner.toml,readonly" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact --no-banner --ignore-gitleaks-allow \
+            --config=/scanner.toml --gitleaks-ignore-path=/dev/null \
+            --log-opts="--diff-merges=separate $revision" .
       - name: Check diff and run Python tests inside an isolated container
         shell: bash
         run: |
