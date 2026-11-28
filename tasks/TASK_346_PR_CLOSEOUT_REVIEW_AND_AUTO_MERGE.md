@@ -119,3 +119,9 @@ Use `reviews/REVIEW_CHECKLIST.md` and `docs/06_PR_REVIEW_PROCESS.md` before merg
 - The repository's automatic review uses a dedicated App and credentials in a protected environment. The initial PR requires a Codex code review of the exact proposed tree plus GitHub CI. Full rollout remains open until the dedicated review status and a real protected automatic merge are observed.
 - Follow-up addresses the prior independent findings by isolating proposed-code execution from the Actions runtime, binding the head to one PR and both statuses to its tested merge commit, requiring authenticated owner assignment, and running downstream backtest integration tests for strategy changes. Published task scope and spec references come from the protected base.
 - Next step: verify and land the bootstrap PR, then configure the review environment and verify protected auto-merge using the [rollout steps](../docs/11_TASK_PR_AUTOMATION.md).
+
+## Gitleaks runner compatibility
+
+- PR #183's [protected review run](https://github.com/ksngh/quant_backtest/actions/runs/46134525003/job/140946754602) failed before scanning with `exec format error`. The published digest resolved directly to the ARM64 image on an AMD64 runner. Pin the same Gitleaks release by its published multi-platform index.
+- Verified the exact image as Linux AMD64. Its version was v8.30.1. The scan of PR #183 head `23a06fa` returned 0. A separate synthetic credential fixture returned 1. The existing scan range, deny behavior, redaction and isolated mount are preserved. The local workflow suite passed 27 tests.
+- The hosted publisher separately reported a missing App ID. Deploy the reviewed compatibility fix and place the dedicated App configuration, then rerun the protected workflow before evaluating automatic merge.
