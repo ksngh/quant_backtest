@@ -1,0 +1,106 @@
+name: Task CI
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_call:
+    outputs:
+      merge_sha:
+        value: ${{ jobs.task-ci.outputs.merge_sha }}
+
+permissions: {}
+
+jobs:
+  task-ci:
+    name: Task CI
+    # The unprivileged PR event supplies feedback for the bootstrap only.
+    if: ${{ github.event_name == 'pull_request_target' || github.event.number == 182 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      merge_sha: ${{ steps.merge_tree.outputs.sha }}
+    env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.number }}
+      TASK_EVENT: ${{ github.event_name }}
+    steps:
+      - name: Check out GitHub's proposed merge without credentials
+        id: merge_tree
+        run: |
+          mkdir proposed
+          git -C proposed init --quiet
+          git -C proposed remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C proposed fetch --no-tags origin "refs/pull/$PR_NUMBER/merge"
+          test "$(git -C proposed show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD"
+          if [ "$TASK_EVENT" = pull_request_target ]; then
+            test "$(git -C proposed show -s --format='%(trailers:key=Task-PR,valueonly)' "$PR_HEAD")" = "$PR_NUMBER"
+          fi
+          git -C proposed checkout --detach FETCH_HEAD
+          printf 'sha=%s\n' "$(git -C proposed rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check diff and run Python tests inside an isolated container
+        shell: bash
+        run: |
+          revision="$PR_BASE...$PR_HEAD"
+          git -C proposed diff --check "$revision"
+          suites=()
+          if ! git -C proposed diff --quiet "$revision" -- pyproject.toml pytest.ini requirements tests/fixtures quant_bitcoin/__init__.py quant_bitcoin/runtime_logging.py; then
+            suites=(tests backend)
+          else
+            for area in backtesting execution indicators market_data patterns persistence risk strategies; do
+              if ! git -C proposed diff --quiet "$revision" -- "quant_bitcoin/$area" "tests/$area"; then
+                suites+=("tests/$area")
+              fi
+            done
+            if ! git -C proposed diff --quiet "$revision" -- quant_bitcoin/strategies quant_bitcoin/indicators quant_bitcoin/patterns quant_bitcoin/risk; then
+              suites+=(tests/backtesting)
+            fi
+            if ! git -C proposed diff --quiet "$revision" -- backend db docs/api ':!backend/STATUS.md' ':!backend/AGENTS.md'; then
+              suites+=(backend/tests tests/persistence)
+            fi
+            if [ "${#suites[@]}" -ne 0 ] || ! git -C proposed diff --quiet "$revision" -- tests/safety; then
+              suites+=(tests/safety)
+            fi
+          fi
+          TEST_NETWORK=bridge
+          if [ "${#suites[@]}" -eq 0 ]; then TEST_NETWORK=none; fi
+          command_guard=$(cat /proc/sys/kernel/random/uuid)
+          printf '::stop-commands::%s\n' "$command_guard"
+          trap 'printf "::%s::\n" "$command_guard"' EXIT
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:exec,mode=1777 --env HOME=/tmp \
+            --network "$TEST_NETWORK" --mount "type=bind,source=$PWD/proposed,target=/proposal,readonly" \
+            python:3.12-bookworm@sha256:5f0cc9bc924d72614831d2b1575de5d7c4114609a0d42ca60dfc2f0abca10dd6 bash -ceu '
+              test -z "${ACTIONS_RUNTIME_TOKEN-}${ACTIONS_CACHE_URL-}${GITHUB_TOKEN-}"
+              mkdir /tmp/project
+              cp -a /proposal/. /tmp/project
+              cd /tmp/project
+              python -m unittest discover -s tests/workflow -v
+              if [ "$#" -gt 0 ]; then
+                python -m venv /tmp/venv
+                /tmp/venv/bin/python -m pip install ".[api,test]"
+                /tmp/venv/bin/python -m pytest "$@"
+              fi
+            ' bash "${suites[@]}"
+      - name: Run frontend tests inside an isolated container when applicable
+        shell: bash
+        run: |
+          if git -C proposed diff --quiet "$PR_BASE...$PR_HEAD" -- frontend docs/api; then
+            echo 'No frontend or API contract changes'
+            exit 0
+          fi
+          command_guard=$(cat /proc/sys/kernel/random/uuid)
+          printf '::stop-commands::%s\n' "$command_guard"
+          trap 'printf "::%s::\n" "$command_guard"' EXIT
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:exec,mode=1777 --env HOME=/tmp \
+            --mount "type=bind,source=$PWD/proposed,target=/proposal,readonly" \
+            node:22-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e bash -ceu '
+              test -z "${ACTIONS_RUNTIME_TOKEN-}${ACTIONS_CACHE_URL-}${GITHUB_TOKEN-}"
+              mkdir /tmp/project
+              cp -a /proposal/. /tmp/project
+              cd /tmp/project
+              npm --prefix frontend install --no-package-lock
+              npm --prefix frontend run typecheck
+              npm --prefix frontend run test:helpers
+            '

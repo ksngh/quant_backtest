@@ -199,6 +199,9 @@ Codex must include a self-review summary before completing the task.
 
 # Pull Request Review Requirement
 
+After completing verification for an assigned task, use [Task PR automation](docs/11_TASK_PR_AUTOMATION.md) to record the verified commit and publish a scoped PR. Include the PR URL and any pending review or merge conditions in the closeout. Apply the same required automated review and CI gates to every task PR.
+
+
 When a pull request is opened, Codex review should check:
 
 - scope expansion

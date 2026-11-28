@@ -10,7 +10,7 @@ Planning, module handoff and integration instructions are aligned for future tas
 Use the revised template on the next assigned task.
 
 ## Current Active Tasks
-None in this worktree.
+- [Task 346](tasks/TASK_346_PR_CLOSEOUT_REVIEW_AND_AUTO_MERGE.md). PR #182 implements workflow closeout and automatic merge after CI and automated review. GitHub review App rollout and an end-to-end protected auto-merge are pending.
 
 ## Last Completed Step (Short)
 Task 336 established clarification before task finalization, normalized requirement records, single-module implementation against a shared spec when needed, and integrator-owned root ledgers.
