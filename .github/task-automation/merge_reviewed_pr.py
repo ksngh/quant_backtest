@@ -76,8 +76,9 @@ def standalone_ci_state(number, reviewed_head, candidate):
     if latest["conclusion"] != "success":
         return "failure"
 
-    status = api(f"commits/{candidate}/status")
-    ci = next((item for item in status["statuses"] if item["context"] == CI_CONTEXT), None)
+    # The combined status response omits the creator. Read individual statuses.
+    statuses = api(f"commits/{candidate}/statuses")
+    ci = next((item for item in statuses if item["context"] == CI_CONTEXT), None)
     if ci is None or (ci.get("creator") or {}).get("login") != CI_APP_LOGIN:
         return None
     target = f"https://github.com/{REPO}/actions/runs/{latest['id']}/attempts/{latest['run_attempt']}"
