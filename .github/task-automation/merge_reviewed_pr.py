@@ -22,6 +22,8 @@ def protection_ready(protection):
         and checks.get("checks") == [{"context": CI_CONTEXT, "app_id": CI_APP_ID}]
         and isinstance(reviews, dict)
         and reviews.get("required_approving_review_count") == 0
+        and reviews.get("require_code_owner_reviews") is False
+        and reviews.get("require_last_push_approval") is False
         and not any((reviews.get("bypass_pull_request_allowances") or {}).values())
         and (protection.get("enforce_admins") or {}).get("enabled") is True
         and (protection.get("required_conversation_resolution") or {}).get("enabled") is True

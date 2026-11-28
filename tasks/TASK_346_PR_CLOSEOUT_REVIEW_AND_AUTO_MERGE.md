@@ -2,7 +2,7 @@
 
 # Goal
 
-할당 작업의 검증을 마치면 작업별 PR을 올린다. GitHub에서 테스트를 독립 실행하고, Codex 채팅에서 최신 리비전을 리뷰한 뒤 네이티브 자동 머지를 요청한다.
+할당 작업의 검증을 마치면 작업별 PR을 올린다. GitHub에서 테스트를 독립 실행하고, Codex 채팅에서 최신 리비전을 리뷰한 뒤 검토한 커밋을 GitHub에서 자동으로 머지한다.
 
 # Source Requirement
 
@@ -65,7 +65,7 @@ Task 345의 `verify-and-evaluate-task`를 작업 종료 검증에 재사용한�
 # Acceptance Criteria
 
 - GitHub의 독립 Task CI가 실제 PR의 머지 후보를 검사한다. 같은 리비전의 스캔과 필요한 테스트가 성공해야 필수 검사가 통과한다.
-- GitHub 모델 리뷰, App 게시 및 기존 머지 잡은 종료한다. Codex 채팅에 정확한 리비전의 리뷰가 기록되고, 새 필수 CI와 브랜치 보호가 통과할 때 네이티브 자동 머지가 작동한다.
+- GitHub 모델 리뷰, App의 리뷰 게시 및 기존 머지 잡은 종료한다. Codex 채팅에 정확한 리비전의 리뷰가 기록되고, 새 필수 CI와 브랜치 보호가 통과하면 해당 커밋만 자동으로 머지한다.
 - 기존 열린 PR의 현재 후보에서 CI를 다시 확인한다. GitHub가 후보를 만들 수 없는 충돌은 PR별로 기록한다.
 
 # Required Tests
@@ -76,7 +76,7 @@ Task 345의 `verify-and-evaluate-task`를 작업 종료 검증에 재사용한�
 
 ## Integration Tests
 
-- 새 PR에서 독립 CI, 채팅 리뷰와 네이티브 머지, 기존 PR의 CI 재실행 여부를 확인한다.
+- 새 PR에서 독립 CI, 채팅 리뷰와 검토한 커밋의 자동 머지, 기존 PR의 CI 재실행 여부를 확인한다.
 
 ## Contract Tests
 

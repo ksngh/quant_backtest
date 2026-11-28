@@ -218,12 +218,15 @@ class CloseoutTests(unittest.TestCase):
             self.assertIn("is closed", closeout.publish(passing_receipt(), BRANCH, HEAD))
             self.assertEqual(api.call_count, 1)
 
+
 class TaskCITests(unittest.TestCase):
     def test_task_ci_checks_the_exact_merge_without_credentials(self):
         workflow = (ROOT / ".github/workflows/task-ci.yml").read_text()
         self.assertFalse((ROOT / ".github/workflows/task-review.yml").exists())
         tests, publisher = workflow.split("  publish-ci:", 1)
-        self.assertIn("pull_request_target:", tests)
+        self.assertIn("pull_request_target:\n    branches: [master]", tests)
+        self.assertIn("types: [opened, reopened, synchronize, ready_for_review, edited]", tests)
+        self.assertIn("github.event.action != 'edited' || github.event.changes.base", tests)
         self.assertIn("workflow_dispatch:", tests)
         self.assertIn("permissions: {}", tests)
         self.assertNotIn("${{ secrets.", tests)
@@ -279,7 +282,11 @@ class ReviewedMergeTests(unittest.TestCase):
             "required_status_checks": {"strict": True, "checks": [
                 {"context": merge.CI_CONTEXT, "app_id": merge.CI_APP_ID},
             ]},
-            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "required_pull_request_reviews": {
+                "required_approving_review_count": 0,
+                "require_code_owner_reviews": False,
+                "require_last_push_approval": False,
+            },
             "enforce_admins": {"enabled": True},
             "required_conversation_resolution": {"enabled": True},
             "allow_force_pushes": {"enabled": False},
@@ -300,6 +307,10 @@ class ReviewedMergeTests(unittest.TestCase):
             [current | {"head": {"sha": MERGE}}],
             [current, branch, protected | {"required_status_checks": None}],
             [current, branch, protected | {"required_conversation_resolution": {"enabled": False}}],
+            [current, branch, protected | {"required_pull_request_reviews":
+                protected["required_pull_request_reviews"] | {"require_code_owner_reviews": True}}],
+            [current, branch, protected | {"required_pull_request_reviews":
+                protected["required_pull_request_reviews"] | {"require_last_push_approval": True}}],
             [current, branch, protected, {"statuses": [{"context": merge.CI_CONTEXT, "state": "failure"}]}],
         ):
             with (

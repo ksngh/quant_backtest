@@ -5,7 +5,8 @@ on:
   pull_request:
     types: [synchronize]
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -19,7 +20,9 @@ jobs:
   task-ci:
     name: ${{ github.event_name == 'pull_request' && 'Task CI cutover preview' || 'Trusted task tests' }}
     # The unprivileged preview exists to bootstrap this workflow onto master.
-    if: ${{ github.event_name != 'pull_request' || github.event.number == 197 }}
+    if: >-
+      ${{ (github.event_name != 'pull_request' || github.event.number == 197) &&
+          (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
