@@ -22,6 +22,7 @@ def load(name, path):
 
 
 closeout = load("closeout", ".codex/hooks/task_closeout.py")
+merge = load("merge_reviewed", ".github/task-automation/merge_reviewed_pr.py")
 HEAD = "a" * 40
 BASE = "b" * 40
 MERGE = "c" * 40
@@ -270,3 +271,42 @@ class TaskCITests(unittest.TestCase):
             git("commit", "-qm", "replace transient")
             committed = git("log", "--format=", "--name-only", "--no-renames", "-z", f"{base}..HEAD")
             self.assertEqual(set(committed.split("\0")) - {""}, {"transient.txt", "updated.txt"})
+
+
+class ReviewedMergeTests(unittest.TestCase):
+    def test_merge_uses_current_reviewed_head_and_requires_the_protected_ci(self):
+        protected = {
+            "required_status_checks": {"strict": True, "checks": [
+                {"context": merge.CI_CONTEXT, "app_id": merge.CI_APP_ID},
+            ]},
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "enforce_admins": {"enabled": True},
+            "required_conversation_resolution": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+        current = {"state": "open", "draft": False, "mergeable": True, "head": {"sha": HEAD},
+                   "base": {"ref": "master", "sha": BASE}, "merge_commit_sha": MERGE}
+        passed = {"statuses": [{"context": merge.CI_CONTEXT, "state": "success"}]}
+        branch = {"commit": {"sha": BASE}}
+        with (
+            patch.object(merge, "api", side_effect=[current, branch, protected, passed]),
+            patch.object(merge.subprocess, "run") as cli,
+        ):
+            merge.merge_reviewed_pr(197, HEAD)
+        self.assertEqual(cli.call_args.args[0][-2:], ["--match-head-commit", HEAD])
+        self.assertNotIn("--auto", cli.call_args.args[0])
+        for replies in (
+            [current | {"head": {"sha": MERGE}}],
+            [current, branch, protected | {"required_status_checks": None}],
+            [current, branch, protected | {"required_conversation_resolution": {"enabled": False}}],
+            [current, branch, protected, {"statuses": [{"context": merge.CI_CONTEXT, "state": "failure"}]}],
+        ):
+            with (
+                self.subTest(replies=replies),
+                patch.object(merge, "api", side_effect=replies),
+                patch.object(merge.subprocess, "run") as cli,
+            ):
+                with self.assertRaises(ValueError):
+                    merge.merge_reviewed_pr(197, HEAD)
+                cli.assert_not_called()
