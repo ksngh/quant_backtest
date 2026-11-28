@@ -2,20 +2,20 @@
 
 # Standard Workflow
 
-1. Receive raw requirement.
-2. Create or update requirement document.
+1. Clarify material choices with the owner after checking repository facts.
+2. Document the normalized goal and decisions.
 3. Extract roles.
-4. Check responsibility boundaries.
-5. Create or update task document.
+4. Identify affected modules, contracts, dependencies and test ownership.
+5. Create or update the assigned task document. For multi-module work, agree on a shared spec and reference it in each single-module implementation task.
 6. Create or update test plan.
 7. Implement the task.
-8. Run tests.
+8. Run tests and record exact outcomes, blockers and changes in the assigned task.
 9. Perform Codex self-review.
 10. Prepare PR summary.
 11. Open PR.
 12. Run Codex PR review.
 13. Perform human final review.
-14. Update decisions/docs if behavior or architecture changed.
+14. At integration, verify combined behavior and reconcile the three root ledgers, preserving other open tasks. Update decisions/docs when behavior or architecture changes.
 
 # Scope-Control Rules
 

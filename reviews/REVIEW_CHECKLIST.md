@@ -66,6 +66,7 @@
 
 # Parallel Work Check
 
+- Does each task own one module and its tests, link the agreed shared spec when needed, and record its verification?
 - Was parallelism limited to independent leaf tasks?
 - Were shared contracts kept out of parallel batches?
 - Were public interfaces not renamed or redesigned during parallel work?

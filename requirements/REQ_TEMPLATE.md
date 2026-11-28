@@ -1,9 +1,8 @@
 # Requirement Template
 
-# Raw Requirement
+# Agreed Requirement and Decisions
 
-
-# Clean Requirement
+Summarize the goal and decisions in your own words. Omit original messages and transcripts.
 
 
 # Problem
@@ -24,7 +23,7 @@
 
 - 
 
-# Ambiguities
+# Open Decisions for the Owner
 
 - 
 

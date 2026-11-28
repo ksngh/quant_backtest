@@ -32,7 +32,7 @@ Expected Codex behavior:
 
 ## Create Task Document
 
-Use this when you have a raw requirement but no task file exists yet.
+Use this to turn an agreed outcome into scoped tasks.
 
 ```text
 Mode: create task
@@ -40,8 +40,8 @@ Mode: create task
 Goal:
 <what the future task should accomplish>
 
-Source requirement:
-<raw requirement or notes>
+Agreed decisions:
+<normalized choices affecting behavior or acceptance>
 
 Scope:
 - <allowed area>
@@ -61,7 +61,9 @@ Expected Codex behavior:
 - Read `AGENTS.md`, root `STATUS.md`, and relevant workflow docs.
 - Read `BACKLOG.md` when selecting future candidate work to turn into a new task.
 - Read `PROJECT_HISTORY.md` only when historical context is needed.
-- Create or update only the task document and required status tracking.
+- Resolve facts from the repository. Ask the owner about material choices and wait for answers before finalizing dependent tasks. Save the agreed outcome in your own words. Omit original prompts and transcripts from project artifacts.
+- Identify affected modules, write paths and consumers. For multi-module work, reference one agreed shared spec and assign each implementation task one module and its tests. If the spec needs authoring, define its documentation task first.
+- Prepare task documents only in creation mode. The integrator maintains the root ledgers.
 - Do not implement application behavior unless the task is assigned for implementation.
 
 ## Coding Request
@@ -76,7 +78,7 @@ Goal:
 <specific behavior to implement>
 
 Scope:
-- Allowed files or modules:
+- Owned module and test paths:
 - Do not change:
 
 Requirements:
@@ -96,7 +98,7 @@ Expected Codex behavior:
 - Load area-relevant context only (backend vs frontend vs quant-core) by default.
 - Do not load unrelated frontend/backend/core history by default.
 - Use `PROJECT_HISTORY.md` only when historical context is relevant.
-- Update `STATUS.md` when project state changes.
+- Write the results and checks into the assigned task. Only the integrator updates the root ledgers.
 - Implement only the assigned task.
 - Add or update tests when implementation changes behavior.
 - Run verification when possible.
@@ -128,7 +130,7 @@ Expected Codex behavior:
 
 - Treat documentation changes as repository-changing work.
 - Require the assigned task document.
-- Keep changes limited to the requested documents and status updates.
+- Keep edits within the assigned documents and record the handoff in the task.
 
 ## Review Request
 
@@ -220,12 +222,16 @@ End with the required completion summary.
 ```text
 Mode: create task
 
-Create a task document for this requirement:
-<raw requirement>
+Create the task for this outcome:
+<goal and decisions>
 
 Do not implement yet.
-Update `STATUS.md` only if project state changes.
+Identify module impact and prerequisites before splitting the work.
 ```
+
+## Integrate Task Handoffs
+
+Read the task handoffs and any shared spec. Verify the combined acceptance criteria, then reconcile `STATUS.md`, `PROJECT_HISTORY.md`, and `BACKLOG.md` for the work being integrated. Preserve other open tasks and their blockers. Record skipped or failed checks and keep affected criteria open.
 
 ## Review Without Editing
 
@@ -253,7 +259,7 @@ Do not edit files.
 - If the user assigns `Task: tasks/<TASK_FILE>.md`, Codex treats that task as the active work item for the turn.
 - If the user requests repository-changing coding or documentation without a task document, Codex stops and asks the project owner to assign or approve creation of a task.
 - If the user requests answer-only help, Codex answers without requiring a task document.
-- If the user request is unclear, Codex extracts assumptions and roles before implementation.
+- For unclear intent that would change scope, behavior or acceptance, ask the owner before proceeding with the affected work.
 - If a request conflicts with `AGENTS.md`, `STATUS.md`, or the assigned task, Codex follows the stricter project rule and reports the conflict.
 - Codex must not weaken safety rules for live trading, API keys, `.env` files, or exchange order endpoints.
 - Codex must leave unrelated files alone.
