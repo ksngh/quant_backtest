@@ -1,0 +1,121 @@
+# Task 346 — 작업 종료 PR 생성과 검토·머지 자동화
+
+# Goal
+
+할당 작업의 완료 검증이 끝나면 작업별 PR을 올린다. PR이 열리거나 수정되면 GitHub에서 검토와 필수 검사를 실행하고, 최신 변경본이 기준을 충족하면 자동으로 머지한다.
+
+# Source Requirement
+
+2026-11-28 오너 요청. 작업 종료 시 PR 작성까지 진행하고, PR이 올라오면 훅으로 확인하고 머지하며, 승인 기준을 정한다.
+
+# Extracted Roles
+
+- Owner role: 저장소 운영 정책과 민감 변경의 승인 기준 결정.
+- Supporting roles: Codex는 작업 완료 증거와 PR 생성을 담당한다. GitHub의 PR 이벤트는 검토와 CI를 시작하고 보호 규칙과 auto-merge는 머지 조건을 집행한다.
+- Forbidden roles: PR 작성자 자가 승인, 브랜치 보호 우회, 거래 실행, 운영 데이터 변경.
+
+# Context
+
+Task 345의 `verify-and-evaluate-task`를 작업 종료 검증에 재사용한다. PR 본문은 `.github/pull_request_template.md`를 따르고, 리뷰는 `docs/06_PR_REVIEW_PROCESS.md`와 `reviews/REVIEW_CHECKLIST.md`를 사용한다. 현재 작업 트리에 여러 태스크의 로컬 변경이 있으므로 구현용 PR은 기본 브랜치 기준으로 범위를 분리한다. GitHub 관리자 권한, 플랜, 브랜치 보호 설정, 리뷰 수단과 Codex 클라이언트의 프로젝트 훅 지원·신뢰 상태는 구현 시 확인한다.
+
+# Scope
+
+- 저장소 범위 Codex `Stop` 훅, 작업 종료 절차, PR 이벤트 기반 검토와 CI, GitHub auto-merge 연동과 보호 규칙.
+- PR 본문에 태스크 ID, 인수 조건의 증거, 네 관점 평가, self-review 결과와 남은 제한을 기록한다.
+- 권한과 도구가 준비된 환경에서 일반 변경 자동 머지, 민감 변경 승인 대기, 재실행과 보류 경로를 검증한다.
+
+# Out of Scope
+
+- 과거 PR 일괄 머지, 기본 브랜치 직접 push, 관리 권한 우회, 전략·백테스트·거래 로직 변경, 운영 DB나 거래소 호출.
+
+# Requirements
+
+- Codex `Stop`은 턴 종료 이벤트다. 할당 작업과 종료 검증 증거, 게시 대상 브랜치와 검증 대상 커밋을 확인할 수 있을 때만 PR 생성 절차를 이어간다. 답변, 중간 보고, 실패·미검증 상태, 별도 작업 변경이 섞인 경우에는 게시하지 않는다. 같은 작업으로 재실행하면 기존 PR을 재사용하고 훅 반복 호출을 끝낸다.
+- 기본 브랜치와 PR 커밋 사이의 diff가 태스크 범위와 일치해야 한다. 필수 인수 조건과 검사가 모두 통과해야 한다. 네 관점 평가에는 근거를 붙이고, 확인할 수 없는 필수 항목은 보류한다. 권고 수준의 형식·효율 의견은 PR에 기록한다.
+- PR 열림·재열림·새 커밋 이벤트에서 GitHub 검토와 CI를 실행한다. 필수 검사에는 변경 영역에 해당하는 테스트, 계약·문서 일관성, 비밀값·`.env`·실거래 경계 확인을 포함한다. 자동 리뷰는 최신 커밋에서 요구사항·역할·아키텍처·계약 위반 및 회귀를 확인하고, 수정이 필요한 결함과 근거를 남긴다.
+- 일반 변경은 최신 커밋의 필수 검사와 리뷰가 통과하고, 충돌·차단 리뷰·미해결 리뷰 대화가 해소되면 자동 머지한다. 새 커밋이 올라오면 다시 검증한다. 필수 검사 실행이 누락되거나 판정이 불명확하면 머지를 보류한다.
+- 실거래·주문 경계, 시크릿·권한, CI·훅·머지 규칙, DB 스키마·공개 계약을 변경하는 PR에는 작성자와 별도의 사람 승인을 추가한다. 민감 변경 분류는 PR 작성자의 라벨만으로 낮출 수 없어야 한다. 별도 승인 계정이나 필수 검사를 제공할 수 없는 경우 보류 이유를 기록한다.
+- 자동 머지는 GitHub의 기본 브랜치 보호 규칙을 적용한다. PR 이벤트에서 리뷰·검사와 머지 권한을 최소화한다. 쓰기 권한을 가진 실행 경로에서는 PR 브랜치의 코드나 스크립트를 실행하지 않는다. PR 본문, diff 및 댓글은 검토 대상 데이터로 취급한다.
+
+# Status Tracking
+
+## Before Implementation
+
+- [x] Read `STATUS.md`.
+- [x] Confirm the task matches the current phase and step. This is a workflow follow-up to Task 345.
+- [x] Confirm the current active task is recorded or should be updated. Task 346 was assigned for implementation and PR review.
+- [ ] Confirm parallel work is allowed before starting any parallel tasks.
+- [x] Record assumptions, blockers, or unclear status items before coding.
+
+## After Implementation
+
+- [x] Update `STATUS.md` if the phase, step, goal, active task, blocker, open question, or completion state changed.
+- [ ] Mark checklist items complete only when acceptance criteria and verification are satisfied.
+- [x] Leave uncertain items open and document the uncertainty.
+- [x] Confirm the next step is accurate or explicitly left undecided.
+
+# Acceptance Criteria
+
+- 검증이 끝난 할당 작업에서 태스크 변경만 들어 있는 PR이 정확히 하나 생성되고, 동일 작업을 다시 종료하면 기존 PR을 보고한다.
+- 일반 변경은 최신 커밋 기준으로 필수 조건을 충족하면 자동 머지된다. 필수 검사 실패·누락, 수정 요청, 미해결 대화, 충돌, 검증 후 커밋 변경에서 머지가 보류된다.
+- 민감 변경은 별도 사람 승인 전까지 보류된다. 리뷰 또는 필수 검사 권한이 없을 때 보류 원인과 남은 조건을 확인할 수 있다.
+
+# Required Tests
+
+## Unit Tests
+
+- 훅 입력과 작업 증거를 모의해 종료 대상 여부, 반복 실행, 브랜치 범위, 민감 변경 분류를 검증한다.
+
+## Integration Tests
+
+- 모의 GitHub 응답으로 PR 생성·재사용, 검사 대기·실패·통과, 새 커밋 이후 재검사를 검증한다. 격리된 테스트 환경에서 실제 훅 트리거와 GitHub 보호 규칙을 검증한다.
+
+## Contract Tests
+
+- 태스크 ID, PR 번호, 검증한 커밋 SHA, 리뷰·CI 상태가 같은 변경을 가리키는지 확인한다. 검사 하나가 누락되거나 이전 커밋 결과만 돌아온 경우 머지가 차단되는지 확인한다.
+
+## Safety Tests
+
+- 섞인 로컬 변경, 비밀값·`.env`, 일반 변경으로 위장한 민감 파일, 승인 미달, 권한 오류, fork PR의 스크립트에 대해 게시·머지·특권 실행 차단을 해당 경로에서 검증한다.
+
+# Review Checklist
+
+- Scope respected.
+- Requirement matched.
+- Role ownership respected.
+- Architecture boundaries respected.
+- Data contract respected where applicable.
+- No hardcoded secrets.
+- No real order execution unless explicitly requested.
+- No unnecessary abstractions.
+
+# Verification
+
+- 훅 설정 문법과 테스트, GitHub 워크플로 문법과 이벤트별 모의 검사, `git diff --check`를 실행한다.
+- GitHub 적용 검증에서 테스트 PR의 최신 커밋 SHA, 필수 검사 결과 링크, 승인 기록, 머지 또는 차단 상태를 남긴다. 실제 GitHub 권한·설정으로 확인하지 못한 기준은 미검증으로 표시한다.
+
+# Codex Self-Review Requirement
+
+Before completion, run through `reviews/CODEX_SELF_REVIEW.md` and include the result in the final summary.
+
+# PR Review Requirement
+
+Use `reviews/REVIEW_CHECKLIST.md` and `docs/06_PR_REVIEW_PROCESS.md` before merge.
+
+# Completion Summary Required
+
+- files changed
+- implementation summary
+- tests added or updated
+- tests run
+- Codex self-review result
+- known limitations
+- recommended next task
+
+# Implementation Handoff
+
+- Added the Codex Stop hook and repository closeout instructions, read-only PR CI, protected-base automatic review, independent Code Owners routing, and workflow tests.
+- Local tests cover clean and mixed worktrees, receipt/commit matching, receipt replay, secret scanning failure, configured owner and check sources, stale heads and GitHub permission failures, review verdict validation, and executing review code from the base only.
+- GitHub currently has auto-merge disabled. The initial PR changes the review policy and needs an independent person to review it. The trusted review workflow can run only after it lands on the default branch. The dedicated app, protected environment, branch protection and test PRs are required to verify activation.
+- Outcome: UNVERIFIED for full GitHub activation; local behavior passed. Process: PASS for scope and self-review. Style: PASS for hook/CI configuration and documented receipt. Efficiency: PASS for simulated PR reuse without a second push or PR creation.
+- Next step: bootstrap review and rollout per [Task PR automation](../docs/11_TASK_PR_AUTOMATION.md). Leave Task 346 open until an ordinary test PR auto-merges and a sensitive PR demonstrably waits for an independent approval.

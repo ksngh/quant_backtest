@@ -1,0 +1,217 @@
+"""Publish explicitly verified task commits when Codex stops."""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import quote
+
+REPO = "ksngh/quant_backtest"
+REVIEW_STATUS = "task-346/review"
+VIEWS = ("Outcome", "Process", "Style", "Efficiency")
+SHA = re.compile(r"[a-f0-9]{40}")
+
+
+class Hold(Exception):
+    """A condition prevents publishing or arming automatic merge."""
+
+
+def run(*args):
+    try:
+        result = subprocess.run(args, check=True, text=True, capture_output=True, timeout=25)
+        return result.stdout.rstrip("\n")
+    except (OSError, subprocess.SubprocessError) as exc:
+        # Subprocess output can contain provider diagnostics with sensitive data.
+        action = " ".join(args[:2])
+        raise Hold(f"{action} failed. Check the local tool and its authentication.") from exc
+
+
+def api(path, *args):
+    return json.loads(run("gh", "api", f"repos/{REPO}/{path}", *args))
+
+
+def paths(base, head):
+    return set(run("git", "diff", "--name-only", "--no-renames", "-z", base, head).split("\0")) - {""}
+
+
+def context():
+    repo_url = run("git", "remote", "get-url", "origin")
+    push_url = run("git", "remote", "get-url", "--push", "origin")
+    allowed = {f"https://github.com/{REPO}.git", f"git@github.com:{REPO}.git"}
+    if repo_url not in allowed or push_url not in allowed:
+        raise Hold(f"origin must point to {REPO} for fetch and push.")
+    if run("git", "status", "--porcelain=v1", "--untracked-files=all"):
+        raise Hold("The worktree has staged, unstaged, or untracked files. Isolate and commit task files first.")
+    branch = run("git", "branch", "--show-current")
+    if not re.fullmatch(r"codex/task-[0-9]+-[a-z0-9-]+", branch):
+        raise Hold("Use an isolated codex/task-<number>-<slug> branch.")
+    return branch, run("git", "rev-parse", "HEAD")
+
+
+def has_evidence(item, statuses):
+    return isinstance(item, dict) and item.get("status") in statuses and bool(
+        isinstance(item.get("evidence"), str) and item["evidence"].strip()
+    )
+
+
+def validate(receipt, branch, head):
+    task = receipt.get("task")
+    if (
+        not isinstance(task, str)
+        or not re.fullmatch(r"tasks/(?:TASK_)?[0-9]+_[A-Z0-9_]+\.md", task)
+        or not Path(task).is_file()
+        or not branch.startswith(f"codex/task-{Path(task).stem.removeprefix('TASK_').split('_')[0]}-")
+    ):
+        raise Hold("The assigned task document must match the branch number.")
+    base = receipt.get("base")
+    if receipt.get("head") != head or not isinstance(base, str) or not SHA.fullmatch(base) or base == head:
+        raise Hold("The current commit needs new verification evidence.")
+    run("git", "merge-base", "--is-ancestor", base, head)
+    changed = paths(base, head)
+    manifest = receipt.get("paths")
+    if not isinstance(manifest, list) or not all(isinstance(path, str) for path in manifest):
+        raise Hold("The receipt needs the exact set of approved changed paths.")
+    committed_paths = set(run("git", "log", "--format=", "--name-only", "--no-renames",
+                              "-z", f"{base}..{head}").split("\0")) - {""}
+    if changed != set(manifest) or not changed or not committed_paths <= changed or any(
+        Path(path).name.startswith(".env") for path in changed
+    ):
+        raise Hold("The committed diff must match the approved paths and exclude .env files.")
+    checks = receipt.get("required_checks")
+    if not isinstance(checks, list) or not checks or not all(has_evidence(check, {"PASS"}) for check in checks):
+        raise Hold("Each required check and acceptance criterion needs passing evidence.")
+    evaluation = receipt.get("evaluation")
+    if not isinstance(evaluation, dict) or set(evaluation) != set(VIEWS) or not all(
+        has_evidence(evaluation[view], {"PASS", "N/A"} if view in {"Outcome", "Process"} else
+                     {"PASS", "N/A", "FAIL", "UNVERIFIED"})
+        for view in VIEWS
+    ) or evaluation["Outcome"]["status"] != "PASS":
+        raise Hold("The receipt needs evidence for the four evaluation verdicts.")
+    if not all(isinstance(receipt.get(key), str) and receipt[key].strip()
+               for key in ("title", "summary", "self_review", "limitations")):
+        raise Hold("The receipt needs the PR summary, self-review and limitations.")
+
+
+def safe_to_arm(repo, protection, policy):
+    checks = protection.get("required_status_checks") or {}
+    sources = {check["context"]: check.get("app_id") for check in checks.get("checks", [])}
+    reviews = protection.get("required_pull_request_reviews") or {}
+    return (
+        repo.get("allow_auto_merge") is True
+        and repo.get("allow_squash_merge") is True
+        and checks.get("strict") is True
+        and sources.get("Task CI") == 15368  # GitHub Actions
+        and sources.get(REVIEW_STATUS) == policy["review_app_id"]
+        and policy["review_app_id"] != 15368
+        and reviews.get("require_code_owner_reviews") is True
+        and reviews.get("dismiss_stale_reviews") is True
+        and not any((reviews.get("bypass_pull_request_allowances") or {}).values())
+        and (protection.get("enforce_admins") or {}).get("enabled") is True
+        and (protection.get("required_conversation_resolution") or {}).get("enabled") is True
+        and (protection.get("allow_force_pushes") or {}).get("enabled") is False
+        and (protection.get("allow_deletions") or {}).get("enabled") is False
+    )
+
+
+def pr_body(receipt):
+    checks = "\n".join(f"- {item['evidence']}" for item in receipt["required_checks"])
+    evaluation = "\n".join(
+        f"- {view} — {item['status']}. {item['evidence']}"
+        for view, item in receipt["evaluation"].items()
+    )
+    return (
+        f"# Requirement and task\n\n{receipt['task']}\n\n# What changed\n\n{receipt['summary']}\n\n"
+        f"# Verification at `{receipt['head']}`\n\n{checks}\n\n{evaluation}\n\n"
+        f"# Codex self-review\n\n{receipt['self_review']}\n\n# Limitations\n\n{receipt['limitations']}\n"
+    )
+
+
+def publish(receipt, branch, head):
+    validate(receipt, branch, head)
+    repo = json.loads(run("gh", "api", f"repos/{REPO}"))
+    default = repo["default_branch"]
+    if default != "master":
+        raise Hold("The automation is configured for the master default branch.")
+    branch_api = f"branches/{quote(default, safe='')}"
+    if api(branch_api)["commit"]["sha"] != receipt["base"]:
+        raise Hold("The default branch advanced. Update the task branch and verify again.")
+    pr_matches = api("pulls", "-X", "GET", "-f", "state=all", "-f", f"head={REPO.split('/')[0]}:{branch}")
+    if len(pr_matches) > 1 or (pr_matches and (
+        pr_matches[0]["base"]["ref"] != default
+        or pr_matches[0]["state"] != "open" and pr_matches[0]["head"]["sha"] != head
+    )):
+        raise Hold("This branch already has PR history. Use the existing PR or a fresh task branch.")
+    pr = pr_matches[0] if pr_matches else None
+    if pr and pr["state"] != "open":
+        return f"Existing PR {pr['html_url']} is closed. Check its disposition before retrying."
+    if pr and pr.get("draft"):
+        return f"PR {pr['html_url']} is a draft. Mark it ready when review should begin."
+    if not pr or pr["head"]["sha"] != head:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".toml") as config:
+            config.write("[extend]\nuseDefault = true\n")
+            config.flush()
+            run("gitleaks", "git", "--redact", "--no-banner", "--ignore-gitleaks-allow",
+                f"--config={config.name}", "--gitleaks-ignore-path=/dev/null",
+                f"--log-opts={receipt['base']}..{head}", ".")
+        run("git", "push", "origin", f"{head}:refs/heads/{branch}")
+        if not pr:
+            task_number = Path(receipt["task"]).stem.removeprefix("TASK_").split("_")[0]
+            pr = api("pulls", "-f", f"head={branch}", "-f", f"base={default}",
+                     "-f", f"title=[Task {task_number}] {receipt['title']}",
+                     "-f", f"body={pr_body(receipt)}")
+        else:
+            api(f"pulls/{pr['number']}", "-X", "PATCH", "-f", f"body={pr_body(receipt)}")
+    url = pr["html_url"]
+    try:
+        policy = {"review_app_id": int(api("actions/variables/TASK_REVIEW_APP_ID")["value"])}
+        protection = api(f"{branch_api}/protection")
+        if not safe_to_arm(repo, protection, policy):
+            raise Hold("The expected review app, CI, Code Owners and branch protections are required.")
+        if api(f"pulls/{pr['number']}")["head"]["sha"] != head:
+            raise Hold("PR head changed after closeout verification.")
+        run("gh", "pr", "merge", url, "--repo", REPO, "--auto", "--squash", "--match-head-commit", head)
+    except (Hold, KeyError, ValueError) as exc:
+        return f"PR {url} is open. Auto-merge was not armed: {exc}"
+    return f"PR {url}. GitHub will merge when all required checks and approvals pass."
+
+
+def main():
+    root = run("git", "rev-parse", "--show-toplevel")
+    os.chdir(root)
+    receipt_path = Path(run("git", "rev-parse", "--git-path", "task-closeout.json"))
+    if len(sys.argv) == 3 and sys.argv[1] == "record":
+        receipt = json.loads(Path(sys.argv[2]).read_text())
+        validate(receipt, *context())
+        with receipt_path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with tempfile.NamedTemporaryFile(mode="w", dir=receipt_path.parent, delete=False) as output:
+                json.dump(receipt, output)
+            Path(output.name).replace(receipt_path)
+        print(f"To publish this commit with the Stop hook, include the exact line: Task PR ready: {receipt['head']}")
+        return
+    event = json.load(sys.stdin)
+    if event.get("hook_event_name") != "Stop" or event.get("stop_hook_active") or not receipt_path.exists():
+        print("{}")
+        return
+    with receipt_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        receipt = json.loads(receipt_path.read_text())
+        marker = f"Task PR ready: {receipt['head']}"
+        if marker not in (event.get("last_assistant_message") or "").splitlines():
+            print("{}")
+            return
+        message = publish(receipt, *context())
+        receipt_path.unlink()
+    print(json.dumps({"systemMessage": message}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Hold, KeyError, TypeError, ValueError, OSError) as exc:
+        if len(sys.argv) > 1:
+            sys.exit(str(exc))
+        print(json.dumps({"systemMessage": f"Task PR closeout held: {exc}"}))

@@ -1,0 +1,78 @@
+name: Task review
+
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+
+permissions: {}
+
+jobs:
+  review:
+    if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment: task-review
+    env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch PR objects and scan committed changes
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$PR_HEAD"
+          git diff --check "$PR_BASE...$PR_HEAD"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/repo:ro" --workdir /repo \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:6b2d52241f9d176fc59e6e3b026ea52c98f390070587d9475d6ee2bc64941815 \
+            git --redact --no-banner --ignore-gitleaks-allow \
+            --config=/repo/.github/task-automation/gitleaks.toml --gitleaks-ignore-path=/dev/null \
+            --log-opts="$PR_BASE..$PR_HEAD" .
+      - name: Review the exact commit without executing PR code
+        env:
+          OPENAI_API_KEY: ${{ secrets.TASK_REVIEW_OPENAI_API_KEY }}
+        run: python3 .github/task-automation/review.py
+
+  publish:
+    name: Publish review verdict
+    needs: review
+    if: ${{ always() && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    environment: task-review
+    steps:
+      - uses: actions/create-github-app-token@a8d616148505b5069dccd32f177bb87d7f39123b # v2.1.1
+        id: reviewer
+        with:
+          app-id: ${{ vars.TASK_REVIEW_APP_ID }}
+          private-key: ${{ secrets.TASK_REVIEW_APP_PRIVATE_KEY }}
+          permission-statuses: write
+      - name: Publish a required status for the reviewed SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_TOKEN: ${{ steps.reviewer.outputs.token }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.number }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.sha')
+          if [ "$current" != "$PR_HEAD" ]; then
+            echo 'PR advanced. The newer run will publish its own status.'
+            exit 0
+          fi
+          case "$REVIEW_RESULT" in
+            success) state=success; description='Automated task and safety review passed' ;;
+            *) state=failure; description='Review blocked or unverified. See workflow summary.' ;;
+          esac
+          GH_TOKEN="$REVIEW_TOKEN" gh api "repos/$GITHUB_REPOSITORY/statuses/$PR_HEAD" \
+            -f state="$state" -f context='task-346/review' -f description="$description" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null

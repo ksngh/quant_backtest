@@ -41,3 +41,7 @@ PR review verifies that a task is complete, scoped, tested, safe, and consistent
 - Exchange order endpoints are not called by market data, strategy, backtest, or paper trading code.
 - Paper trading does not use live exchange clients.
 - Binance candle downloader uses historical data endpoints only and does not use order endpoints.
+
+# Verified task PRs
+
+See [Task PR automation](11_TASK_PR_AUTOMATION.md) for the closeout receipt and GitHub checks. Review the exact PR revision and record findings with the task's acceptance evidence. Sensitive changes require an independent Code Owner approval.

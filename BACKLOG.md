@@ -14,6 +14,9 @@ All items below are candidate/planning pointers unless marked completed.
 
 ## Recent Task Window (Tasks 301-350)
 
+- Open (2026-11-28): [Task 346](tasks/TASK_346_PR_CLOSEOUT_REVIEW_AND_AUTO_MERGE.md) implements verified task PR publication and review gates. Review the bootstrap PR, then provision the review environment and verify protected auto-merge before closing the task.
+
+
 - Completed (2026-11-28): Task 336 clarified module planning, shared specifications, worker handoffs, integration ledger ownership, and normalized requirement records.
 
 - Completed (2026-06-03): Task 325 `BACKFILL_4H_INTERVAL_SUPPORT` added `4h` to the shared Binance public REST kline interval allowlist, making `quant-bitcoin-binance-backfill --interval 4h` and multi-interval inputs containing `4h` valid. README supported interval docs and focused fake-backed market-data tests were updated for downloader validation, backfill request dispatch, interval duration, interval-list parsing, multi-interval runner/CLI dispatch, CLI help, and `4h` continuity. Verification passed (`68` focused market-data tests, `124` full market-data tests, py_compile, diff check, contract grep, and safety grep). No real DB backfill execution, DB mutation, strategy-context wiring, strategy/backtest execution, frontend/backend dashboard change, live trading behavior, exchange order/account/private endpoint behavior, secret, or `.env` change was added. Task 265 remains the broader `1h`/`4h` strategy-context task.
