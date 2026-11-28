@@ -52,10 +52,16 @@ jobs:
           merge_ref="refs/pull/$PR_NUMBER/merge"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             test "$GITHUB_REF" = refs/heads/master
-            metadata="$(curl -fsS --max-time 15 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-            jq -e '.state == "open"' <<< "$metadata" >/dev/null
-            PR_BASE_REF="$(jq -er .base.ref <<< "$metadata")"
-            PR_HEAD="$(jq -er .head.sha <<< "$metadata")"
+            metadata="$(curl -fsS --max-time 15 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | python3 -c '
+          import json
+          import sys
+
+          pr = json.load(sys.stdin)
+          if pr["state"] != "open":
+              sys.exit("The PR is no longer open.")
+          print(pr["base"]["ref"], pr["head"]["sha"])
+          ')"
+            read -r PR_BASE_REF PR_HEAD <<< "$metadata"
             git check-ref-format "refs/heads/$PR_BASE_REF"
             git -C proposed fetch --no-tags origin "refs/heads/$PR_BASE_REF:refs/ci/base" "refs/pull/$PR_NUMBER/head:refs/ci/head"
             PR_BASE="$(git -C proposed rev-parse refs/ci/base)"
