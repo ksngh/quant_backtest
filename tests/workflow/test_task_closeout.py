@@ -306,7 +306,8 @@ class ReviewedMergeTests(unittest.TestCase):
             "allow_force_pushes": {"enabled": False},
             "allow_deletions": {"enabled": False},
         }
-        current = {"state": "open", "draft": False, "mergeable": True, "head": {"sha": HEAD},
+        current = {"state": "open", "draft": False, "mergeable": True, "user": {"login": merge.OWNER},
+                   "head": {"sha": HEAD, "repo": {"full_name": merge.REPO}},
                    "base": {"ref": "master", "sha": BASE}, "merge_commit_sha": MERGE}
         passed = {"statuses": [{"context": merge.CI_CONTEXT, "state": "success"}]}
         branch = {"commit": {"sha": BASE}}
@@ -326,6 +327,10 @@ class ReviewedMergeTests(unittest.TestCase):
         for replies in (
             [protected, current | {"head": {"sha": MERGE}}],
             [protected, current | {"base": {"ref": "master", "sha": HEAD}}],
+            [protected, current | {"user": {"login": "outside-author"}}],
+            [protected, current | {"head": {"sha": HEAD, "repo": {"full_name": "fork/quant_backtest"}}}],
+            [protected, current, branch, passed, protected,
+             current | {"base": {"ref": "other-branch", "sha": BASE}}],
             [protected, current | {"merge_commit_sha": HEAD}],
             [protected, current, {"commit": {"sha": HEAD}}],
             [protected, current, branch, passed, protected, current | {"merge_commit_sha": HEAD}],

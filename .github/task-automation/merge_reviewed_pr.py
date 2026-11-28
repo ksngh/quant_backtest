@@ -7,6 +7,7 @@ import subprocess
 import time
 
 REPO = "ksngh/quant_backtest"
+OWNER = REPO.split("/")[0]
 CI_CONTEXT = "task-346/ci"
 CI_APP_ID = 5966673
 
@@ -37,6 +38,7 @@ def require_current_candidate(number, reviewed_head, reviewed_base, reviewed_mer
     pr = api(f"pulls/{number}")
     if (
         pr["state"] != "open" or pr["draft"] or pr["mergeable"] is not True
+        or pr["user"]["login"] != OWNER or (pr["head"].get("repo") or {}).get("full_name") != REPO
         or pr["head"]["sha"] != reviewed_head or pr["base"]["ref"] != "master"
         or pr["base"]["sha"] != reviewed_base or pr.get("merge_commit_sha") != reviewed_merge
         or api("branches/master")["commit"]["sha"] != reviewed_base
@@ -56,6 +58,7 @@ def require_base_binding(reviewed_head, reviewed_base):
 
 
 def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge, *, wait_seconds=1500):
+    # GitHub's merge request only matches the head. Limit this path to owner PRs.
     require_base_binding(reviewed_head, reviewed_base)
     if not protection_ready(api("branches/master/protection")):
         raise ValueError("Required CI or branch protections have changed.")
