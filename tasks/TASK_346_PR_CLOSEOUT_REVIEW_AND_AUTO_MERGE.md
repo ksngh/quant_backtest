@@ -12,9 +12,9 @@
 
 Use a standalone GitHub Actions **Task CI** check and review the exact PR in Codex chat. Retire the GitHub model reviewer, App verdict publisher and hosted merge job. The chat requests native GitHub auto-merge on the reviewed head. GitHub enforces the required test check on the up-to-date PR.
 
-The alternatives were a CI-only App publisher, which would retain the old check name and require a write credential, and a native Actions check, which GitHub publishes directly. Use the native check as GitHub owns test evidence and merge enforcement. The author publishes the PR and a separate reviewer checks the current revision in chat. GitHub Actions runs with no write permissions or review secrets.
+Independent review identified that the PR could edit a native Actions check, and that a queued native auto-merge could outlive a chat verdict. Keep the existing App only as a trusted CI publisher. The protected-base job checks the exact current merge candidate and sends only `task-346/ci`. The CI runner receives no credentials. After review and passing CI, Codex automatically requests a squash merge for the reviewed head, without leaving a merge request armed across another push.
 
-Cutover acceptance supersedes the earlier hosted evaluation and App criteria below. Stop the old workflow, observe the standalone check on the cutover candidate, and change only the required status check list to its verified Actions check. Keep PR and strict freshness, unresolved-conversation, administrator and force-push protections. Verify native auto-merge and refresh CI for every currently open PR. Record failed checks or candidates that GitHub cannot build.
+Cutover acceptance supersedes the former model review. The new PR's standalone preview is the temporary test requirement for one reviewed transition. Immediately after merge, require the existing App-sourced `task-346/ci` only, retaining strict, PR, conversation and administrator protection. Dispatch the trusted CI for every open PR against its latest GitHub candidate. Record conflicts and failed checks.
 
 # Extracted Roles
 
