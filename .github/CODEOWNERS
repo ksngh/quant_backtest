@@ -11,6 +11,7 @@
 /quant_bitcoin/persistence/ @ksngh
 /backend/ @ksngh
 /docs/api/ @ksngh
+/docs/04_DATA_CONTRACT.md @ksngh
 /docs/strategy/ @ksngh
 /quant_bitcoin/strategies/ @ksngh
 /quant_bitcoin/backtesting/ @ksngh

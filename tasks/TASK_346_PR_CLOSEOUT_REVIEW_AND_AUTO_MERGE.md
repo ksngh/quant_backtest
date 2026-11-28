@@ -115,7 +115,7 @@ Use `reviews/REVIEW_CHECKLIST.md` and `docs/06_PR_REVIEW_PROCESS.md` before merg
 # Implementation Handoff
 
 - Added the Codex Stop hook and repository closeout instructions, read-only PR CI, protected-base automatic review, independent Code Owners routing, and workflow tests.
-- Local tests cover clean and mixed worktrees, receipt/commit matching, receipt replay, secret scanning failure, configured owner and check sources, stale heads and GitHub permission failures, review verdict validation, and executing review code from the base only.
+- Fourteen local tests cover PR body repair on retry, clean and mixed worktrees, receipt/commit matching, receipt replay, secret scanning failure, configured owner and check sources, stale heads and GitHub permission failures, review verdict validation, and executing review code from the base only.
 - GitHub currently has auto-merge disabled. The initial PR changes the review policy and needs an independent person to review it. The trusted review workflow can run only after it lands on the default branch. The dedicated app, protected environment, branch protection and test PRs are required to verify activation.
 - Outcome: UNVERIFIED for full GitHub activation; local behavior passed. Process: PASS for scope and self-review. Style: PASS for hook/CI configuration and documented receipt. Efficiency: PASS for simulated PR reuse without a second push or PR creation.
 - Next step: bootstrap review and rollout per [Task PR automation](../docs/11_TASK_PR_AUTOMATION.md). Leave Task 346 open until an ordinary test PR auto-merges and a sensitive PR demonstrably waits for an independent approval.

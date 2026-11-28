@@ -4,7 +4,7 @@ Before closeout, finish the assigned task's required checks and the Outcome, Pro
 
 ## Publish a task PR
 
-Start from the latest `origin/master` on a branch named `codex/task-<number>-<slug>`. Commit only the task's authorized changes in a clean worktree. The hook verifies the commit, base, and approved path list, scans the commits for secrets, and reuses an existing PR for the branch. It needs Python 3.10+, Gitleaks and an authenticated GitHub CLI with Git push access. Reading branch protection and Actions variables requires additional GitHub permissions. If those reads are unavailable, the PR can open and auto-merge remains unarmed.
+Start from the latest `origin/master` on a branch named `codex/task-<number>-<slug>`. Use a linear task branch and commit only the task's authorized changes in a clean worktree. The hook verifies the commit, base, and approved path list, scans the commits for secrets, and reuses an existing PR for the branch. It needs Python 3.10+, Gitleaks and an authenticated GitHub CLI with Git push access. Reading branch protection and Actions variables requires additional GitHub permissions. If those reads are unavailable, the PR can open and auto-merge remains unarmed.
 
 Record the verified commit with `python3 .codex/hooks/task_closeout.py record /path/to/receipt.json`. Keep the receipt outside the worktree. Use the exact, full SHA markers emitted by Git and the exact approved path list. The following example illustrates the schema.
 

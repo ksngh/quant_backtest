@@ -34,7 +34,7 @@ jobs:
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:6b2d52241f9d176fc59e6e3b026ea52c98f390070587d9475d6ee2bc64941815 \
             git --redact --no-banner --ignore-gitleaks-allow \
             --config=/repo/.github/task-automation/gitleaks.toml --gitleaks-ignore-path=/dev/null \
-            --log-opts="$PR_BASE..$PR_HEAD" .
+            --log-opts="--diff-merges=separate $PR_BASE..$PR_HEAD" .
       - name: Review the exact commit without executing PR code
         env:
           OPENAI_API_KEY: ${{ secrets.TASK_REVIEW_OPENAI_API_KEY }}

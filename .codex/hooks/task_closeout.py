@@ -12,6 +12,8 @@ from urllib.parse import quote
 REPO = "ksngh/quant_backtest"
 REVIEW_STATUS = "task-346/review"
 VIEWS = ("Outcome", "Process", "Style", "Efficiency")
+EVIDENCE_START = "<!-- task-closeout:verification -->"
+EVIDENCE_END = "<!-- task-closeout:end -->"
 SHA = re.compile(r"[a-f0-9]{40}")
 
 
@@ -70,6 +72,8 @@ def validate(receipt, branch, head):
     if receipt.get("head") != head or not isinstance(base, str) or not SHA.fullmatch(base) or base == head:
         raise Hold("The current commit needs new verification evidence.")
     run("git", "merge-base", "--is-ancestor", base, head)
+    if run("git", "rev-list", "--min-parents=2", f"{base}..{head}"):
+        raise Hold("Rebase the task commits onto the verified base before publishing.")
     changed = paths(base, head)
     manifest = receipt.get("paths")
     if not isinstance(manifest, list) or not all(isinstance(path, str) for path in manifest):
@@ -116,17 +120,21 @@ def safe_to_arm(repo, protection, policy):
     )
 
 
-def pr_body(receipt):
+def pr_body(receipt, current=""):
     checks = "\n".join(f"- {item['evidence']}" for item in receipt["required_checks"])
     evaluation = "\n".join(
         f"- {view} — {item['status']}. {item['evidence']}"
         for view, item in receipt["evaluation"].items()
     )
-    return (
-        f"# Requirement and task\n\n{receipt['task']}\n\n# What changed\n\n{receipt['summary']}\n\n"
+    evidence = (
+        f"{EVIDENCE_START}\n# Requirement and task\n\n{receipt['task']}\n\n# What changed\n\n{receipt['summary']}\n\n"
         f"# Verification at `{receipt['head']}`\n\n{checks}\n\n{evaluation}\n\n"
-        f"# Codex self-review\n\n{receipt['self_review']}\n\n# Limitations\n\n{receipt['limitations']}\n"
+        f"# Codex self-review\n\n{receipt['self_review']}\n\n# Limitations\n\n{receipt['limitations']}\n{EVIDENCE_END}"
     )
+    start, end = current.find(EVIDENCE_START), current.find(EVIDENCE_END)
+    if start >= 0 and end >= start:
+        return current[:start] + evidence + current[end + len(EVIDENCE_END):]
+    return current.rstrip() + "\n\n" + evidence if current.strip() else evidence
 
 
 def publish(receipt, branch, head):
@@ -162,8 +170,11 @@ def publish(receipt, branch, head):
             pr = api("pulls", "-f", f"head={branch}", "-f", f"base={default}",
                      "-f", f"title=[Task {task_number}] {receipt['title']}",
                      "-f", f"body={pr_body(receipt)}")
-        else:
-            api(f"pulls/{pr['number']}", "-X", "PATCH", "-f", f"body={pr_body(receipt)}")
+    # A previous attempt may have pushed successfully before updating the PR body.
+    current_body = pr.get("body") or ""
+    desired_body = pr_body(receipt, current_body)
+    if desired_body != current_body:
+        api(f"pulls/{pr['number']}", "-X", "PATCH", "-f", f"body={desired_body}")
     url = pr["html_url"]
     try:
         policy = {"review_app_id": int(api("actions/variables/TASK_REVIEW_APP_ID")["value"])}

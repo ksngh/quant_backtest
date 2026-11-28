@@ -2,7 +2,6 @@ import contextlib
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -118,7 +117,7 @@ class CloseoutTests(unittest.TestCase):
 
     def test_receipt_must_match_head_paths_history_and_checks(self):
         with (
-            patch.object(closeout, "run", side_effect=lambda *args: "\0".join(CHANGED)),
+            patch.object(closeout, "run", side_effect=lambda *args: "\0".join(CHANGED) if args[1] == "log" else ""),
             patch.object(closeout, "paths", return_value=set(CHANGED)),
         ):
             closeout.validate(passing_receipt(), BRANCH, HEAD)
@@ -150,7 +149,8 @@ class CloseoutTests(unittest.TestCase):
     def test_create_then_reuse_pr(self):
         repo = {"default_branch": "master", "allow_auto_merge": True, "allow_squash_merge": True}
         pr = {"head": {"sha": HEAD}, "base": {"ref": "master"}, "state": "open",
-              "number": 346, "html_url": "https://github.com/ksngh/quant_backtest/pull/346"}
+              "number": 346, "html_url": "https://github.com/ksngh/quant_backtest/pull/346",
+              "body": closeout.pr_body(passing_receipt())}
         replies = {
             "branches/master": {"commit": {"sha": BASE}},
             "branches/master/protection": protection(),
@@ -174,6 +174,26 @@ class CloseoutTests(unittest.TestCase):
         self.assertFalse(any(call.args[:2] == ("git", "push") for call in command.call_args_list))
         self.assertIn(("--match-head-commit", HEAD), [call.args[-2:] for call in command.call_args_list])
 
+    def test_retry_repairs_old_body_at_current_head_and_preserves_manual_notes(self):
+        old = closeout.pr_body(passing_receipt() | {"head": BASE})
+        body = "Maintainer note.\n\n" + old
+        pr = {"head": {"sha": HEAD}, "base": {"ref": "master"}, "state": "open",
+              "number": 346, "html_url": "https://github.com/ksngh/quant_backtest/pull/346", "body": body}
+        with (
+            patch.object(closeout, "validate"),
+            patch.object(closeout, "api", side_effect=[
+                {"commit": {"sha": BASE}}, [pr], pr, closeout.Hold("missing protection")
+            ]) as api,
+            patch.object(closeout, "run", return_value=json.dumps({"default_branch": "master"})) as command,
+        ):
+            self.assertIn("Auto-merge was not armed", closeout.publish(passing_receipt(), BRANCH, HEAD))
+        args = api.call_args_list[2].args
+        self.assertEqual(args[:3], ("pulls/346", "-X", "PATCH"))
+        self.assertIn(f"Verification at `{HEAD}`", args[-1])
+        self.assertNotIn(f"Verification at `{BASE}`", args[-1])
+        self.assertIn("Maintainer note.", args[-1])
+        self.assertFalse(any(call.args[:2] == ("git", "push") for call in command.call_args_list))
+
     def test_secret_scan_failure_prevents_push(self):
         def command(*args):
             if args[0] == "gitleaks":
@@ -191,7 +211,8 @@ class CloseoutTests(unittest.TestCase):
 
     def test_stale_pr_or_unavailable_protection_never_arms_merge(self):
         pr = {"head": {"sha": HEAD}, "base": {"ref": "master"}, "state": "open",
-              "number": 346, "html_url": "https://github.com/ksngh/quant_backtest/pull/346"}
+              "number": 346, "html_url": "https://github.com/ksngh/quant_backtest/pull/346",
+              "body": closeout.pr_body(passing_receipt())}
         repo = {"default_branch": "master", "allow_auto_merge": True, "allow_squash_merge": True}
         for last in (closeout.Hold("GitHub permission denied"), {"head": {"sha": BASE}}):
             with (
