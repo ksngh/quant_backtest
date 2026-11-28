@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -231,12 +232,12 @@ class TaskCITests(unittest.TestCase):
         self.assertIn("github.event.action == 'edited' && !github.event.changes.base", tests)
         self.assertIn("Task CI metadata edit #{0}", tests)
         self.assertIn("workflow_dispatch:", tests)
-        metadata = tests.split('metadata="$(curl -fsS', 1)[1].split('mkdir proposed', 1)[0]
+        metadata = tests.split('metadata="$(curl -fsS', 1)[1].split('elif [ "$GITHUB_EVENT_NAME"', 1)[0]
         self.assertIn('test "$GITHUB_SHA" = "$PR_BASE"', metadata)
         self.assertIn("permissions: {}", tests)
         self.assertNotIn("${{ secrets.", tests)
         self.assertIn('test "$merge_sha" = "$PR_MERGE"', tests)
-        self.assertIn('test "$(git -C proposed show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD"', tests)
+        self.assertIn('$(git -C proposed show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD"', tests)
         self.assertIn("ACTIONS_RUNTIME_TOKEN-", tests)
         self.assertIn("suites+=(tests/backtesting)", tests)
         self.assertIn("npm --prefix frontend run typecheck", tests)
@@ -262,6 +263,60 @@ class TaskCITests(unittest.TestCase):
         self.assertIn("git --redact --no-banner --ignore-gitleaks-allow", workflow)
         self.assertIn('git -C proposed show "$PR_BASE:.github/task-automation/gitleaks.toml"', workflow)
         self.assertIn("--config=/scanner.toml", workflow)
+
+    def test_dispatch_tests_current_tree_when_github_merge_ref_is_stale(self):
+        workflow = (ROOT / ".github/workflows/task-ci.yml").read_text()
+        checkout = workflow.split("        id: merge_tree", 1)[1].split("        run: |\n", 1)[1]
+        checkout = textwrap.dedent(checkout.split("      - name:", 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            origin = root / "origin"
+            origin.mkdir()
+
+            def git(*args, repo=origin, data=None):
+                return subprocess.check_output(
+                    ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                    input=data, text=True, stderr=subprocess.DEVNULL,
+                ).strip()
+
+            git("init", "-b", "master", "-q")
+            git("commit", "--allow-empty", "-qm", "old base")
+            old_base = git("rev-parse", "HEAD")
+            git("switch", "-c", "proposal")
+            (origin / "proposal.txt").write_text("proposal")
+            git("add", "proposal.txt")
+            git("commit", "-qm", "proposal")
+            head = git("rev-parse", "HEAD")
+            stale_merge = git("commit-tree", "HEAD^{tree}", "-p", old_base, "-p", head, data="old candidate\n")
+            git("update-ref", "refs/pull/192/head", head)
+            git("update-ref", "refs/pull/192/merge", stale_merge)
+            git("switch", "master")
+            (origin / "master.txt").write_text("current master")
+            git("add", "master.txt")
+            git("commit", "-qm", "current base")
+            current_base = git("rev-parse", "HEAD")
+
+            curl = root / "curl"
+            curl.write_text('#!/bin/bash\nprintf "%s" "$PR_METADATA"\n')
+            curl.chmod(0o755)
+            outputs = root / "outputs"
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", GIT_CONFIG_COUNT="1",
+                       GIT_CONFIG_KEY_0=f"url.{origin.as_uri()}.insteadOf",
+                       GIT_CONFIG_VALUE_0="https://github.com/fixture/project.git",
+                       GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REPOSITORY="fixture/project",
+                       GITHUB_API_URL="https://api.github.com", GITHUB_REF="refs/heads/master",
+                       GITHUB_SHA=current_base, PR_NUMBER="192", GITHUB_OUTPUT=str(outputs),
+                       GITHUB_ENV=str(root / "env"), PR_METADATA=json.dumps(
+                           {"state": "open", "base": {"ref": "master", "sha": old_base}, "head": {"sha": head}},
+                       ))
+            result = subprocess.run(["bash", "-eo", "pipefail"], input=checkout, cwd=root, env=env,
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(git("show", "-s", "--format=%P", "HEAD", repo=root / "proposed"),
+                             f"{current_base} {head}")
+            self.assertEqual((root / "proposed" / "master.txt").read_text(), "current master")
+            self.assertEqual((root / "proposed" / "proposal.txt").read_text(), "proposal")
+            self.assertIn("merge_sha=\n", outputs.read_text())
 
     def test_repository_history_path_list_includes_removed_intermediate_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -354,7 +409,7 @@ class ReviewedMergeTests(unittest.TestCase):
         }
         current = {"state": "open", "draft": False, "mergeable": True, "user": {"login": merge.OWNER},
                    "head": {"sha": HEAD, "repo": {"full_name": merge.REPO}},
-                   "base": {"ref": "master", "sha": BASE}, "merge_commit_sha": MERGE}
+                   "base": {"ref": "master", "sha": "f" * 40}, "merge_commit_sha": MERGE}
         branch = {"commit": {"sha": BASE}}
         replies = [protected, current, branch, current, branch, protected, current, branch]
         with (
@@ -371,7 +426,6 @@ class ReviewedMergeTests(unittest.TestCase):
         self.assertNotIn("--auto", cli.call_args.args[0])
         for replies, state in (
             ([protected, current | {"head": {"sha": MERGE}}], None),
-            ([protected, current | {"base": {"ref": "master", "sha": HEAD}}], None),
             ([protected, current | {"user": {"login": "outside-author"}}], None),
             ([protected, current | {"head": {"sha": HEAD, "repo": {"full_name": "fork/quant_backtest"}}}], None),
             ([protected, current, branch, protected, current | {"base": {"ref": "other-branch", "sha": BASE}}],

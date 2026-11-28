@@ -36,6 +36,7 @@ jobs:
       merge_sha: ${{ steps.merge_tree.outputs.merge_sha }}
     env:
       PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.number || inputs.pr_number }}
       PR_MERGE: ${{ github.sha }}
@@ -45,23 +46,51 @@ jobs:
         shell: bash
         run: |
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            test "$GITHUB_REF" = refs/heads/master
-            metadata="$(curl -fsS --max-time 15 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-            jq -e '.state == "open"' <<< "$metadata" >/dev/null
-            PR_BASE="$(jq -er .base.sha <<< "$metadata")"
-            PR_HEAD="$(jq -er .head.sha <<< "$metadata")"
-            if [ "$(jq -r .base.ref <<< "$metadata")" = master ]; then
-              test "$GITHUB_SHA" = "$PR_BASE"
-            fi
-          fi
-          [[ "$PR_BASE" =~ ^[a-f0-9]{40}$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]
           mkdir proposed
           git -C proposed init --quiet
           git -C proposed remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-          git -C proposed fetch --no-tags origin "refs/pull/$PR_NUMBER/merge"
-          test "$(git -C proposed show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD"
-          merge_sha="$(git -C proposed rev-parse FETCH_HEAD)"
+          merge_ref="refs/pull/$PR_NUMBER/merge"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF" = refs/heads/master
+            metadata="$(curl -fsS --max-time 15 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | python3 -c '
+          import json
+          import sys
+
+          pr = json.load(sys.stdin)
+          if pr["state"] != "open":
+              sys.exit("The PR is no longer open.")
+          print(pr["base"]["ref"], pr["head"]["sha"])
+          ')"
+            read -r PR_BASE_REF PR_HEAD <<< "$metadata"
+            git check-ref-format "refs/heads/$PR_BASE_REF"
+            git -C proposed fetch --no-tags origin "refs/heads/$PR_BASE_REF:refs/ci/base" "refs/pull/$PR_NUMBER/head:refs/ci/head"
+            PR_BASE="$(git -C proposed rev-parse refs/ci/base)"
+            test "$(git -C proposed rev-parse refs/ci/head)" = "$PR_HEAD"
+            if [ "$PR_BASE_REF" = master ]; then
+              test "$GITHUB_SHA" = "$PR_BASE"
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = pull_request_target ]; then
+            PR_BASE="$GITHUB_SHA"
+          fi
+          [[ "$PR_BASE" =~ ^[a-f0-9]{40}$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]
+          merge_sha=
+          if git -C proposed fetch --no-tags origin "$merge_ref" &&
+             [ "$(git -C proposed show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD" ]; then
+            merge_sha="$(git -C proposed rev-parse FETCH_HEAD)"
+            tested_sha="$merge_sha"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # A stale GitHub ref cannot authorize merge. Test the current tree for this dispatch.
+            if ! tree="$(git -C proposed merge-tree --write-tree "$PR_BASE" "$PR_HEAD")"; then
+              echo 'GitHub has no current test merge and the current base and head do not merge cleanly.'
+              exit 1
+            fi
+            tested_sha="$(git -C proposed -c user.name='Task CI' -c user.email='ci@example.invalid' \
+              commit-tree "$tree" -p "$PR_BASE" -p "$PR_HEAD" -m 'Task CI candidate for tests')"
+            echo 'Using the current base and head because the GitHub merge ref was absent or stale.'
+          else
+            echo 'GitHub has no current merge candidate for this event.'
+            exit 1
+          fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             test "$merge_sha" = "$PR_MERGE"
           fi
@@ -70,7 +99,7 @@ jobs:
             echo 'The task CI base binding is invalid.'
             exit 1
           fi
-          git -C proposed checkout --detach FETCH_HEAD
+          git -C proposed checkout --detach "$tested_sha"
           printf 'PR_BASE=%s\nPR_HEAD=%s\n' "$PR_BASE" "$PR_HEAD" >> "$GITHUB_ENV"
           printf 'number=%s\nbase=%s\nhead=%s\nmerge_sha=%s\nbase_binding=%s\n' \
             "$PR_NUMBER" "$PR_BASE" "$PR_HEAD" "$merge_sha" "$base_binding" >> "$GITHUB_OUTPUT"
@@ -195,12 +224,13 @@ jobs:
             exit 0
           fi
           is_current() {
-            jq -e --arg base "$PR_BASE" --arg head "$PR_HEAD" --arg merge "$MERGE_SHA" \
-              '.state == "open" and .base.ref == "master" and .base.sha == $base and
-               .head.sha == $head and .merge_commit_sha == $merge' >/dev/null
+            jq -e --arg head "$PR_HEAD" --arg merge "$MERGE_SHA" \
+              '.state == "open" and .base.ref == "master" and
+               .head.sha == $head and .merge_commit_sha == $merge' >/dev/null &&
+              test "$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/master)" = "$PR_BASE"$'\t'refs/heads/master
           }
-          is_current <<< "$current"
           test "$GITHUB_SHA" = "$PR_BASE"
+          is_current <<< "$current"
           state=failure
           if [ "$CI_RESULT" = success ]; then state=success; fi
           publish_status() {

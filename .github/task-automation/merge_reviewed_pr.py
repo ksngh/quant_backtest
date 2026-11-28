@@ -43,7 +43,7 @@ def require_current_candidate(number, reviewed_head, reviewed_base, reviewed_mer
         pr["state"] != "open" or pr["draft"] or pr["mergeable"] is not True
         or pr["user"]["login"] != OWNER or (pr["head"].get("repo") or {}).get("full_name") != REPO
         or pr["head"]["sha"] != reviewed_head or pr["base"]["ref"] != "master"
-        or pr["base"]["sha"] != reviewed_base or pr.get("merge_commit_sha") != reviewed_merge
+        or pr.get("merge_commit_sha") != reviewed_merge
         or api("branches/master")["commit"]["sha"] != reviewed_base
     ):
         raise ValueError("PR is ineligible or the reviewed candidate changed.")
