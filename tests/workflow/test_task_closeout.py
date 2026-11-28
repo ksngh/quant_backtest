@@ -259,11 +259,24 @@ class ReviewTests(unittest.TestCase):
     def test_documentation_pr_can_create_its_referenced_spec(self):
         spec = b"docs/strategy/example.md"
         recorded = [b"Task 346: Verify", TASK.encode(), spec + b"\0", spec + b"\0",
-                    b"Create " + spec, b"+New spec", BASE.encode(), b"", spec, b""]
+                    b"Create " + spec, b"+New spec", BASE.encode(), b"", spec, TASK.encode(), b"agreed task"]
         with patch.object(review, "git", side_effect=recorded):
             result = review.review_input(BASE, HEAD)
             self.assertEqual(result["agreed_specs"], {})
             self.assertEqual(result["diff"], "+New spec")
+
+    def test_new_task_may_register_but_cannot_authorize_implementation(self):
+        for paths in ([TASK, "BACKLOG.md"], [TASK, "quant_bitcoin/new.py"]):
+            changed = ("\0".join(paths) + "\0").encode()
+            with patch.object(review, "git", side_effect=[
+                b"Task 346: Register", TASK.encode(), changed, changed,
+                b"Planned task", b"+diff", BASE.encode(), b"",
+            ]):
+                if paths[1] == "BACKLOG.md":
+                    self.assertIsNone(review.review_input(BASE, HEAD)["agreed_task"])
+                else:
+                    with self.assertRaisesRegex(review.ReviewHold, "protected base"):
+                        review.review_input(BASE, HEAD)
 
     def test_env_in_intermediate_commit_is_held(self):
         with patch.object(review, "git", side_effect=[

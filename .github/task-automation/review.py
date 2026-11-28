@@ -66,6 +66,10 @@ def review_input(base, head):
     agreed_task = None
     if git("ls-tree", "--name-only", agreed_base, "--", matches[0]):
         agreed_task = git("show", f"{agreed_base}:{matches[0]}").decode()
+    else:
+        registration = {matches[0], "BACKLOG.md", "PROJECT_HISTORY.md", "STATUS.md"}
+        if matches[0] not in paths or set(paths) - registration:
+            raise ReviewHold("Implementation review requires the assigned task on the protected base.")
     proposal = {"agreed_task": agreed_task, "proposed_task": task, "diff": patch, "agreed_specs": specs}
     if len(json.dumps(proposal, ensure_ascii=False).encode()) > MAX_BYTES:
         raise ReviewHold("The task, specs and diff exceed the automatic review size limit.")
