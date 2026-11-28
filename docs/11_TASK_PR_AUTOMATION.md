@@ -4,7 +4,7 @@ Before closeout, finish the assigned task's required checks and the Outcome, Pro
 
 ## Publish a task PR
 
-Start from the latest `origin/master` on a branch named `codex/task-<number>-<slug>`. Use a linear task branch and commit only the task's authorized changes in a clean worktree. Begin the first commit subject with `Task <number>:` so the review assignment is bound to the commit history. The hook verifies the commit, base, and approved path list, scans the commits for secrets, and reuses an existing PR for the branch. It needs Python 3.10+, Gitleaks and an authenticated GitHub CLI with Git push access. Reading branch protection and Actions variables requires additional GitHub permissions. If those reads are unavailable, the PR can open and auto-merge remains unarmed.
+Start from the latest `origin/master` on a branch named `codex/task-<number>-<slug>`. Use a linear task branch and commit only the task's authorized changes in a clean worktree. Begin the first commit subject with `Task <number>:` so the review assignment is bound to the commit history. The hook verifies the commit, base, and approved path list, scans the commits for secrets, and reuses an existing PR for the branch. It needs Python 3.10+, Gitleaks and an authenticated GitHub CLI with Git push access.
 
 Record the verified commit with `python3 .codex/hooks/task_closeout.py record /path/to/receipt.json`. Keep the receipt outside the worktree. Use full Git SHAs and the exact approved path list. Provide one passing evidence entry per mandatory line in Acceptance Criteria, Required Tests and Verification. Copy each criterion from the task, omitting its list marker. The hook checks for omitted criteria. The following example illustrates the schema.
 
@@ -16,6 +16,7 @@ Record the verified commit with `python3 .codex/hooks/task_closeout.py record /p
   "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "paths": ["tasks/TASK_346_PR_CLOSEOUT_REVIEW_AND_AUTO_MERGE.md", "docs/11_TASK_PR_AUTOMATION.md"],
   "summary": "Describe the authorized changes and handoff.",
+  "unchanged": "List the applicable scope exclusions.",
   "required_checks": [
     {"criterion": "<exact acceptance or verification line>", "status": "PASS", "evidence": "Record the expected result, observed result, and test evidence."}
   ],
@@ -26,11 +27,13 @@ Record the verified commit with `python3 .codex/hooks/task_closeout.py record /p
     "Efficiency": {"status": "PASS", "evidence": "Record the re-run evidence."}
   },
   "self_review": "Record the review against reviews/CODEX_SELF_REVIEW.md.",
-  "limitations": "Record any remaining non-blocking limitations."
+  "safety_notes": "Record applicable safety checks.",
+  "limitations": "Record any remaining non-blocking limitations.",
+  "follow_up": "List follow-up tasks if applicable."
 }
 ```
 
-Review and trust the project hook in the Codex client's hook controls. In the final task summary, include the exact line emitted by `record`, `Task PR ready: <head SHA>`, to trigger the Stop hook. Informational turns do not have this marker. Refresh the receipt after any commit change and after updating the branch. A retry reuses the PR. If the local hook is unavailable, use the same checks before opening the PR manually. The trusted GitHub workflow enables auto-merge for the verified head after CI and review succeed. Incomplete work that the owner has explicitly requested for review can go up as a manual PR with its limitations recorded.
+Review and trust the project hook in the Codex client's hook controls. In the final task summary, include the exact line emitted by `record`, `Task PR ready: <head SHA>`, to trigger the Stop hook. Informational turns do not have this marker. Refresh the receipt after any commit change and after updating the branch. A retry reuses the PR. If the local hook is unavailable, use the same checks before opening the PR manually. The trusted GitHub workflow verifies the protection rule and merges the exact evaluated head when CI and review pass. Incomplete work that the owner has explicitly requested for review can go up as a manual PR with its limitations recorded.
 
 ## GitHub checks
 
@@ -39,8 +42,8 @@ Review and trust the project hook in the Codex client's hook controls. In the fi
 ## Set up the repository
 
 1. For the initial workflow PR, run Codex code review against the exact PR tree in a read-only environment and require GitHub Task CI on the same revision before merging. GitHub runs `pull_request_target` from the base branch. After the workflow is on `master`, use a separate PR to verify the required GitHub review status.
-2. Install a dedicated GitHub App on this repository with **Commit statuses: write** and **Pull requests: write**. Set its numeric app ID as the repository Actions variable `TASK_REVIEW_APP_ID`. In the GitHub Actions environment `task-review`, set `TASK_REVIEW_APP_PRIVATE_KEY` and `TASK_REVIEW_OPENAI_API_KEY`. Restrict the environment's deployment branches to `master`. Keep the review key restricted to its OpenAI project. The review job sends the proposed task and diff to the model, with API response storage disabled.
+2. Install a dedicated GitHub App on this repository with **Commit statuses: write**, **Pull requests: write**, and **Administration: read**. Set its numeric app ID as the repository Actions variable `TASK_REVIEW_APP_ID`. In the GitHub Actions environment `task-review`, set `TASK_REVIEW_APP_PRIVATE_KEY` and `TASK_REVIEW_OPENAI_API_KEY`. Restrict the environment's deployment branches to `master`. Keep the review key restricted to its OpenAI project. The review job sends the proposed task and diff to the model, with API response storage disabled.
 3. Verify that `task-346/ci` and `task-346/review` appear from the dedicated App on a test PR. On the classic `master` branch protection rule, require both statuses from that App. `Task CI` is the separate provisional Actions result. Require PRs and an up-to-date branch. Set required approvals to zero and leave Code Owners and most-recent-push approval disabled. Require resolved conversations, disallow bypass including administrators, and block force pushes and deletion. Other existing rules should remain in effect.
-4. Enable **Allow auto-merge** and squash merging for the repository. Test a normal task PR and a sensitive one. Verify both can auto-merge on passing checks, a new commit invalidates old evidence, and a failed or missing check blocks merging. Capture the PR links, reviewed SHA, source of each check, and final merge state.
+4. Enable squash merging. The workflow checks branch protection before issuing a SHA-bound merge request. Test a normal task PR and a sensitive one. Verify both can auto-merge on passing checks, a new commit invalidates old evidence, and a failed or missing check blocks merging. Capture the PR links, reviewed SHA, source of each check, and final merge state.
 
-The Stop hook arms native auto-merge after verifying the branch policy and PR head. A PR label cannot waive review or CI. Keep Task 346 open until a posted review status and a protected automatic merge have been observed.
+The Stop hook publishes the scoped PR. The protected workflow handles merging after it reads the two required status sources and the protection policy. A PR label cannot waive review or CI. Keep Task 346 open until a posted review status and a protected automatic merge have been observed.

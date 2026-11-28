@@ -69,11 +69,13 @@ jobs:
         with:
           app-id: ${{ vars.TASK_REVIEW_APP_ID }}
           private-key: ${{ secrets.TASK_REVIEW_APP_PRIVATE_KEY }}
+          permission-administration: read
           permission-statuses: write
           permission-pull-requests: write
       - name: Submit the PR review and publish its required statuses
         id: publish
         env:
+          REVIEW_APP_ID: ${{ vars.TASK_REVIEW_APP_ID }}
           REVIEW_TOKEN: ${{ steps.reviewer.outputs.token }}
           REVIEW_RESULT: ${{ needs.review.result }}
           CI_RESULT: ${{ needs.ci.result }}
@@ -84,7 +86,7 @@ jobs:
         run: python3 .github/task-automation/publish_review.py
 
   merge:
-    name: Enable native auto-merge after both checks pass
+    name: Merge the verified PR after both checks pass
     needs: publish
     if: ${{ needs.publish.outputs.passed == 'true' }}
     runs-on: ubuntu-latest
@@ -94,13 +96,20 @@ jobs:
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.number }}
     steps:
-      - name: Queue the verified PR through GitHub protection rules
+      - name: Merge the evaluated head through GitHub protection rules
         run: |
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.allow_auto_merge')" != true ]; then
-            echo 'Native auto-merge is disabled in repository settings.'
-            exit 1
-          fi
-          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$PR_HEAD"
+          for attempt in 1 2 3; do
+            expected="master $PR_BASE $PR_HEAD"
+            current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.base.ref + " " + .base.sha + " " + .head.sha')
+            test "$current" = "$expected"
+            if gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
+              -X PUT -f sha="$PR_HEAD" -f merge_method=squash --jq '.merged' | grep -qx true; then
+              exit 0
+            fi
+            if [ "$attempt" != 3 ]; then sleep 3; fi
+          done
+          exit 1

@@ -56,7 +56,13 @@ def review_input(base, head):
     if any(path.startswith("backend/") for path in paths):
         spec_paths.add("docs/api/API_CONTRACT.md")
     agreed_base = git("merge-base", base, head).decode().strip()
-    specs = {path: git("show", f"{agreed_base}:{path}").decode() for path in sorted(spec_paths)}
+    specs = {}
+    documentation_only = all(Path(path).suffix == ".md" for path in paths)
+    for path in sorted(spec_paths):
+        if git("ls-tree", "--name-only", agreed_base, "--", path):
+            specs[path] = git("show", f"{agreed_base}:{path}").decode()
+        elif not (documentation_only and path in paths and git("ls-tree", "--name-only", head, "--", path)):
+            raise ReviewHold(f"Agreed prerequisite document is missing: {path}")
     agreed_task = None
     if git("ls-tree", "--name-only", agreed_base, "--", matches[0]):
         agreed_task = git("show", f"{agreed_base}:{matches[0]}").decode()

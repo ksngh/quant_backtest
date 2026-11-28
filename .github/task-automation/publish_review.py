@@ -10,7 +10,7 @@ from review import ReviewHold, SHA, validate_verdict
 
 
 def github(path, data=None):
-    url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/{path}"
+    url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}" + (f"/{path}" if path else "")
     req = request.Request(url, None if data is None else json.dumps(data).encode(), {
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {os.environ['REVIEW_TOKEN']}",
@@ -18,6 +18,28 @@ def github(path, data=None):
     })
     with request.urlopen(req, timeout=30) as response:
         return json.load(response)
+
+
+def safe_to_merge(repo, protection, app_id):
+    checks = protection.get("required_status_checks") or {}
+    sources = {check["context"]: check.get("app_id") for check in checks.get("checks", [])}
+    reviews = protection.get("required_pull_request_reviews")
+    return (
+        repo.get("allow_squash_merge") is True
+        and checks.get("strict") is True
+        and sources.get("task-346/ci") == app_id
+        and sources.get("task-346/review") == app_id
+        and app_id > 0 and app_id != 15368
+        and isinstance(reviews, dict)
+        and reviews.get("required_approving_review_count") == 0
+        and reviews.get("require_code_owner_reviews") is False
+        and not reviews.get("require_last_push_approval")
+        and not any((reviews.get("bypass_pull_request_allowances") or {}).values())
+        and (protection.get("enforce_admins") or {}).get("enabled") is True
+        and (protection.get("required_conversation_resolution") or {}).get("enabled") is True
+        and (protection.get("allow_force_pushes") or {}).get("enabled") is False
+        and (protection.get("allow_deletions") or {}).get("enabled") is False
+    )
 
 
 def outcome(number, head, base, job_result, record):
@@ -76,7 +98,12 @@ def publish(review_number, head, base, job_result, record, ci_result):
         "description": f"Independent task evaluation: {result['verdict']}",
         "target_url": posted["html_url"],
     })
-    return passed and ci_passed
+    if not passed or not ci_passed:
+        return False
+    branch_protection = github("branches/master/protection")
+    if not safe_to_merge(github(""), branch_protection, int(os.environ["REVIEW_APP_ID"])):
+        raise ReviewHold("The master branch must require both App statuses and zero approvals.")
+    return True
 
 
 if __name__ == "__main__":
@@ -86,5 +113,7 @@ if __name__ == "__main__":
         if passed:
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                 print("passed=true", file=output)
-    except (ReviewHold, error.URLError, ValueError, KeyError, TypeError, OSError):
-        sys.exit("Independent review publication failed. The required status was not marked successful.")
+    except ReviewHold as exc:
+        sys.exit(str(exc))
+    except (error.URLError, ValueError, KeyError, TypeError, OSError):
+        sys.exit("Could not verify the required checks or branch protection. Automatic merge is blocked.")

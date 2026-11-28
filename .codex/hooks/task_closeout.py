@@ -10,8 +10,6 @@ from pathlib import Path
 from urllib.parse import quote
 
 REPO = "ksngh/quant_backtest"
-REVIEW_STATUS = "task-346/review"
-CI_STATUS = "task-346/ci"
 VIEWS = ("Outcome", "Process", "Style", "Efficiency")
 EVIDENCE_START = "<!-- task-closeout:verification -->"
 EVIDENCE_END = "<!-- task-closeout:end -->"
@@ -118,31 +116,8 @@ def validate(receipt, branch, head):
     ) or evaluation["Outcome"]["status"] != "PASS":
         raise Hold("The receipt needs evidence for the four evaluation verdicts.")
     if not all(isinstance(receipt.get(key), str) and receipt[key].strip()
-               for key in ("title", "summary", "self_review", "limitations")):
+               for key in ("title", "summary", "unchanged", "self_review", "safety_notes", "limitations", "follow_up")):
         raise Hold("The receipt needs the PR summary, self-review and limitations.")
-
-
-def safe_to_arm(repo, protection, policy):
-    checks = protection.get("required_status_checks") or {}
-    sources = {check["context"]: check.get("app_id") for check in checks.get("checks", [])}
-    reviews = protection.get("required_pull_request_reviews")
-    return (
-        repo.get("allow_auto_merge") is True
-        and repo.get("allow_squash_merge") is True
-        and checks.get("strict") is True
-        and sources.get(CI_STATUS) == policy["review_app_id"]
-        and sources.get(REVIEW_STATUS) == policy["review_app_id"]
-        and policy["review_app_id"] != 15368
-        and isinstance(reviews, dict)
-        and reviews.get("required_approving_review_count") == 0
-        and reviews.get("require_code_owner_reviews") is False
-        and not reviews.get("require_last_push_approval")
-        and not any((reviews.get("bypass_pull_request_allowances") or {}).values())
-        and (protection.get("enforce_admins") or {}).get("enabled") is True
-        and (protection.get("required_conversation_resolution") or {}).get("enabled") is True
-        and (protection.get("allow_force_pushes") or {}).get("enabled") is False
-        and (protection.get("allow_deletions") or {}).get("enabled") is False
-    )
 
 
 def pr_body(receipt, current=""):
@@ -153,8 +128,12 @@ def pr_body(receipt, current=""):
     )
     evidence = (
         f"{EVIDENCE_START}\n# Requirement and task\n\n{receipt['task']}\n\n# What changed\n\n{receipt['summary']}\n\n"
+        f"# What did not change\n\n{receipt['unchanged']}\n\n"
         f"# Verification at `{receipt['head']}`\n\n{checks}\n\n{evaluation}\n\n"
-        f"# Codex self-review\n\n{receipt['self_review']}\n\n# Limitations\n\n{receipt['limitations']}\n{EVIDENCE_END}"
+        f"# Codex self-review\n\n{receipt['self_review']}\n\n"
+        f"# Safety notes\n\n{receipt['safety_notes']}\n\n"
+        f"# Limitations\n\n{receipt['limitations']}\n\n"
+        f"# Follow-up tasks\n\n{receipt['follow_up']}\n{EVIDENCE_END}"
     )
     start, end = current.find(EVIDENCE_START), current.find(EVIDENCE_END)
     if start >= 0 and end >= start:
@@ -200,18 +179,7 @@ def publish(receipt, branch, head):
     desired_body = pr_body(receipt, current_body)
     if desired_body != current_body:
         api(f"pulls/{pr['number']}", "-X", "PATCH", "-f", f"body={desired_body}")
-    url = pr["html_url"]
-    try:
-        policy = {"review_app_id": int(api("actions/variables/TASK_REVIEW_APP_ID")["value"])}
-        protection = api(f"{branch_api}/protection")
-        if not safe_to_arm(repo, protection, policy):
-            raise Hold("The expected review app, CI and PR-only branch protections with zero required approvals are required.")
-        if api(f"pulls/{pr['number']}")["head"]["sha"] != head:
-            raise Hold("PR head changed after closeout verification.")
-        run("gh", "pr", "merge", url, "--repo", REPO, "--auto", "--squash", "--match-head-commit", head)
-    except (Hold, KeyError, ValueError) as exc:
-        return f"PR {url} is open. Auto-merge was not armed: {exc}"
-    return f"PR {url}. GitHub will merge when the required CI and automated review pass and the PR is mergeable."
+    return f"PR {pr['html_url']}. GitHub evaluates this PR before attempting an automatic merge."
 
 
 def main():
