@@ -13,8 +13,10 @@ CI_APP_ID = 5966673
 CI_APP_LOGIN = "ksngh-quant-task-review[bot]"
 
 
-def api(path):
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"], text=True, timeout=30))
+def api(path, *options):
+    return json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/{REPO}/{path}", *options], text=True, timeout=30,
+    ))
 
 
 def protection_ready(protection):
@@ -66,10 +68,11 @@ def applies_to_run(run, number, reviewed_head):
 
 
 def standalone_ci_state(number, reviewed_head, candidate):
-    workflow = api("actions/workflows/task-ci.yml/runs?per_page=100")
-    latest = next((run for run in workflow["workflow_runs"] if applies_to_run(run, number, reviewed_head)), None)
-    if latest is None or latest["status"] != "completed":
+    pages = api("actions/workflows/task-ci.yml/runs?per_page=100", "--paginate", "--slurp")
+    runs = [run for page in pages for run in page["workflow_runs"] if applies_to_run(run, number, reviewed_head)]
+    if not runs or any(run["status"] != "completed" for run in runs):
         return None
+    latest = max(runs, key=lambda run: (run["run_started_at"], run["id"]))
     if latest["conclusion"] != "success":
         return "failure"
 
@@ -77,8 +80,8 @@ def standalone_ci_state(number, reviewed_head, candidate):
     ci = next((item for item in status["statuses"] if item["context"] == CI_CONTEXT), None)
     if ci is None or (ci.get("creator") or {}).get("login") != CI_APP_LOGIN:
         return None
-    target = re.fullmatch(rf"https://github\.com/{REPO}/actions/runs/([0-9]+)", ci.get("target_url") or "")
-    if target is None or int(target[1]) != latest["id"]:
+    target = f"https://github.com/{REPO}/actions/runs/{latest['id']}/attempts/{latest['run_attempt']}"
+    if ci.get("target_url") != target:
         return None
     return ci["state"]
 

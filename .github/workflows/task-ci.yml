@@ -198,4 +198,4 @@ jobs:
           if [ "$CI_RESULT" = success ]; then state=success; fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$MERGE_SHA" \
             -f context=task-346/ci -f state="$state" -f description="Standalone Task CI" \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" >/dev/null

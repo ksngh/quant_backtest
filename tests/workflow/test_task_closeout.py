@@ -286,10 +286,11 @@ class ReviewedMergeTests(unittest.TestCase):
         status = {"statuses": [{
             "context": merge.CI_CONTEXT, "state": "success",
             "creator": {"login": merge.CI_APP_LOGIN},
-            "target_url": f"https://github.com/{merge.REPO}/actions/runs/123",
+            "target_url": f"https://github.com/{merge.REPO}/actions/runs/123/attempts/1",
         }]}
         passing_run = {
             "id": 123, "status": "completed", "event": "workflow_dispatch",
+            "run_attempt": 1, "run_started_at": "2026-11-29T01:59:00Z",
             "display_title": "Task CI #197", "conclusion": "success",
         }
         for refreshed, expected in (
@@ -297,22 +298,25 @@ class ReviewedMergeTests(unittest.TestCase):
             ([passing_run | {"id": 124, "status": "in_progress", "conclusion": None}], None),
             ([passing_run | {"id": 124, "conclusion": "failure"}], "failure"),
             ([passing_run | {"id": 124}], None),
+            ([passing_run | {"id": 120, "run_attempt": 2, "run_started_at": "2026-11-29T02:00:00Z",
+                             "conclusion": "failure"}], "failure"),
+            ([passing_run | {"run_attempt": 2, "run_started_at": "2026-11-29T02:00:00Z"}], None),
             ([passing_run | {"id": 124, "display_title": "Task CI #198"}], "success"),
             ([passing_run | {"id": 124, "display_title": "Task CI metadata edit #197",
                              "event": "pull_request_target", "conclusion": "skipped"}], "success"),
         ):
             with self.subTest(refreshed=refreshed), patch.object(
-                merge, "api", side_effect=[{"workflow_runs": [*refreshed, passing_run]}, status],
+                merge, "api", side_effect=[[{"workflow_runs": [passing_run, *refreshed]}], status],
             ) as api:
                 self.assertEqual(merge.standalone_ci_state(197, HEAD, MERGE), expected)
-                self.assertEqual(api.call_args_list[0].args, ("actions/workflows/task-ci.yml/runs?per_page=100",))
+                self.assertEqual(api.call_args_list[0].args, ("actions/workflows/task-ci.yml/runs?per_page=100", "--paginate", "--slurp"))
         unsigned = {"statuses": [status["statuses"][0] | {"creator": {"login": "another-app[bot]"}}]}
-        with patch.object(merge, "api", side_effect=[{"workflow_runs": [passing_run]}, unsigned]):
+        with patch.object(merge, "api", side_effect=[[{"workflow_runs": [passing_run]}], unsigned]):
             self.assertIsNone(merge.standalone_ci_state(197, HEAD, MERGE))
         legacy = {"statuses": [status["statuses"][0] | {
             "target_url": f"https://github.com/{merge.REPO}/actions/runs/122",
         }]}
-        with patch.object(merge, "api", side_effect=[{"workflow_runs": [passing_run]}, legacy]):
+        with patch.object(merge, "api", side_effect=[[{"workflow_runs": [passing_run]}], legacy]):
             self.assertIsNone(merge.standalone_ci_state(197, HEAD, MERGE))
 
     def test_merge_requires_the_immutable_base_binding(self):
