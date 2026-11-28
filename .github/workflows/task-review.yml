@@ -9,12 +9,12 @@ permissions: {}
 
 jobs:
   ci:
-    if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.id == github.event.repository.owner.id && github.event.pull_request.head.repo.id == github.event.repository.id && (github.event.action != 'edited' || github.event.changes.base) }}
     permissions: {}
     uses: ./.github/workflows/task-ci.yml
 
   review:
-    if: ${{ !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.id == github.event.repository.owner.id && github.event.pull_request.head.repo.id == github.event.repository.id && (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -51,7 +51,7 @@ jobs:
   publish:
     name: Publish review verdict
     needs: [ci, review]
-    if: ${{ always() && !github.event.pull_request.draft && (github.event.action != 'edited' || github.event.changes.base) }}
+    if: ${{ always() && !github.event.pull_request.draft && github.event.pull_request.user.id == github.event.repository.owner.id && github.event.pull_request.head.repo.id == github.event.repository.id && (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -70,6 +70,7 @@ jobs:
           app-id: ${{ vars.TASK_REVIEW_APP_ID }}
           private-key: ${{ secrets.TASK_REVIEW_APP_PRIVATE_KEY }}
           permission-administration: read
+          permission-contents: read
           permission-statuses: write
           permission-pull-requests: write
       - name: Submit the PR review and publish its required statuses
@@ -79,6 +80,7 @@ jobs:
           REVIEW_TOKEN: ${{ steps.reviewer.outputs.token }}
           REVIEW_RESULT: ${{ needs.review.result }}
           CI_RESULT: ${{ needs.ci.result }}
+          CI_MERGE_SHA: ${{ needs.ci.outputs.merge_sha }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           REVIEW_RECORD: ${{ needs.review.outputs.record }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -87,7 +89,7 @@ jobs:
 
   merge:
     name: Merge the verified PR after both checks pass
-    needs: publish
+    needs: [ci, publish]
     if: ${{ needs.publish.outputs.passed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -96,20 +98,14 @@ jobs:
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
+      CI_MERGE_SHA: ${{ needs.ci.outputs.merge_sha }}
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.number }}
     steps:
-      - name: Merge the evaluated head through GitHub protection rules
+      - name: Request native auto-merge for the evaluated head
         run: |
-          for attempt in 1 2 3; do
-            expected="master $PR_BASE $PR_HEAD"
-            current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.base.ref + " " + .base.sha + " " + .head.sha')
-            test "$current" = "$expected"
-            if gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
-              -X PUT -f sha="$PR_HEAD" -f merge_method=squash --jq '.merged' | grep -qx true; then
-              exit 0
-            fi
-            if [ "$attempt" != 3 ]; then sleep 3; fi
-          done
-          exit 1
+          expected="master $PR_BASE $PR_HEAD $CI_MERGE_SHA"
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.base.ref + " " + .base.sha + " " + .head.sha + " " + .merge_commit_sha')
+          test "$current" = "$expected"
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$PR_HEAD"

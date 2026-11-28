@@ -31,6 +31,14 @@ def git(*args):
     return subprocess.check_output(["git", *args], timeout=15)
 
 
+def pr_binding(message):
+    # A commit with multiple or invalid bindings must not authorize any PR.
+    matches = re.findall(r"(?im)^Task-PR:[ \t]*(.*)$", message)
+    if len(matches) == 1 and re.fullmatch(r"[1-9][0-9]*", matches[0]):
+        return matches[0]
+    return None
+
+
 def review_input(base, head):
     if not SHA.fullmatch(base) or not SHA.fullmatch(head):
         raise ReviewHold("Invalid base or head SHA.")
@@ -52,17 +60,7 @@ def review_input(base, head):
         raise ReviewHold("The PR is empty or its committed changes contain an .env file.")
     task = git("show", f"{head}:{matches[0]}").decode()
     patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index", f"{base}...{head}").decode()
-    spec_paths = set(re.findall(r"docs/(?:api|strategy|specs)/[\w./-]+\.md", task))
-    if any(path.startswith("backend/") for path in paths):
-        spec_paths.add("docs/api/API_CONTRACT.md")
     agreed_base = git("merge-base", base, head).decode().strip()
-    specs = {}
-    documentation_only = all(Path(path).suffix == ".md" for path in paths)
-    for path in sorted(spec_paths):
-        if git("ls-tree", "--name-only", agreed_base, "--", path):
-            specs[path] = git("show", f"{agreed_base}:{path}").decode()
-        elif not (documentation_only and path in paths and git("ls-tree", "--name-only", head, "--", path)):
-            raise ReviewHold(f"Agreed prerequisite document is missing: {path}")
     agreed_task = None
     if git("ls-tree", "--name-only", agreed_base, "--", matches[0]):
         agreed_task = git("show", f"{agreed_base}:{matches[0]}").decode()
@@ -70,6 +68,16 @@ def review_input(base, head):
         registration = {matches[0], "BACKLOG.md", "PROJECT_HISTORY.md", "STATUS.md"}
         if matches[0] not in paths or set(paths) - registration:
             raise ReviewHold("Implementation review requires the assigned task on the protected base.")
+    spec_paths = set(re.findall(r"docs/(?:api|strategy|specs)/[\w./-]+\.md", agreed_task or task))
+    if any(path.startswith(("backend/", "frontend/")) for path in paths):
+        spec_paths.add("docs/api/API_CONTRACT.md")
+    specs = {}
+    documentation_only = all(Path(path).suffix == ".md" for path in paths)
+    for path in sorted(spec_paths):
+        if git("ls-tree", "--name-only", agreed_base, "--", path):
+            specs[path] = git("show", f"{agreed_base}:{path}").decode()
+        elif not (documentation_only and path in paths and git("ls-tree", "--name-only", head, "--", path)):
+            raise ReviewHold(f"Agreed prerequisite document is missing: {path}")
     proposal = {"agreed_task": agreed_task, "proposed_task": task, "diff": patch, "agreed_specs": specs}
     if len(json.dumps(proposal, ensure_ascii=False).encode()) > MAX_BYTES:
         raise ReviewHold("The task, specs and diff exceed the automatic review size limit.")
@@ -151,6 +159,8 @@ def main():
     pr = event["pull_request"]
     if pr["base"]["sha"] != base or pr["head"]["sha"] != head:
         raise ReviewHold("The event and checkout disagree on the review revision.")
+    if pr_binding(git("show", "-s", "--format=%B", head).decode()) != str(event["number"]):
+        raise ReviewHold("The proposed head is not bound to this PR.")
     proposal = review_input(base, head)
     result = parse_verdict(ask_review(key, proposal))
     result.update(sha=head, base=base, number=event["number"])

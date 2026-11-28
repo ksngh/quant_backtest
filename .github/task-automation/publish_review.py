@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from urllib import error, request
 
-from review import ReviewHold, SHA, validate_verdict
+from review import ReviewHold, SHA, pr_binding, validate_verdict
 
 
 def github(path, data=None):
@@ -25,7 +25,8 @@ def safe_to_merge(repo, protection, app_id):
     sources = {check["context"]: check.get("app_id") for check in checks.get("checks", [])}
     reviews = protection.get("required_pull_request_reviews")
     return (
-        repo.get("allow_squash_merge") is True
+        repo.get("allow_auto_merge") is True
+        and repo.get("allow_squash_merge") is True
         and checks.get("strict") is True
         and sources.get("task-346/ci") == app_id
         and sources.get("task-346/review") == app_id
@@ -60,7 +61,11 @@ def outcome(number, head, base, job_result, record):
     }
 
 
-def publish(review_number, head, base, job_result, record, ci_result):
+def authorized(pr, repo):
+    return pr["user"]["id"] == repo["owner"]["id"] and pr["head"]["repo"]["id"] == repo["id"]
+
+
+def publish(review_number, head, base, job_result, record, ci_result, merge_sha):
     if not SHA.fullmatch(head) or not SHA.fullmatch(base) or not review_number.isdecimal():
         raise ReviewHold("Invalid PR number or commit SHA.")
     pull_path = f"pulls/{review_number}"
@@ -71,13 +76,12 @@ def publish(review_number, head, base, job_result, record, ci_result):
     ):
         print("PR closed, became a draft or advanced before publication.")
         return
-    associated = github(f"commits/{head}/pulls?per_page=100")
-    candidates = {
-        item["number"] for item in associated
-        if item["state"] == "open" and item["head"]["sha"] == head and item["base"]["ref"] == "master"
-    }
-    if len(associated) >= 100 or candidates != {int(review_number)}:
-        raise ReviewHold("The evaluated head must identify exactly one current PR on master.")
+    repo = github("")
+    if not authorized(pr, repo):
+        raise ReviewHold("Only the repository owner's PR from this repository is eligible.")
+    commit = github(f"commits/{head}")["commit"]["message"]
+    if pr_binding(commit) != review_number:
+        raise ReviewHold("The head commit is not bound to this PR. Add its Task-PR trailer.")
     result = outcome(review_number, head, base, job_result, record)
     lines = [f"{result['verdict']} for {head}", "", "Evidence", *result["evidence"]]
     if result["findings"]:
@@ -91,15 +95,17 @@ def publish(review_number, head, base, job_result, record, ci_result):
     })
     if posted.get("commit_id") != head or posted.get("state") != "COMMENTED":
         raise ReviewHold("Could not verify the posted PR review for this commit.")
+    if not SHA.fullmatch(merge_sha) or pr["merge_commit_sha"] != merge_sha:
+        raise ReviewHold("GitHub's current PR merge candidate was not verified by CI.")
     passed = result["verdict"] == "PASS"
     ci_passed = ci_result == "success"
-    github(f"statuses/{head}", {
+    github(f"statuses/{merge_sha}", {
         "context": "task-346/ci",
         "state": "success" if ci_passed else "failure",
         "description": f"Protected-base Task CI: {ci_result}",
         "target_url": run_url,
     })
-    github(f"statuses/{head}", {
+    github(f"statuses/{merge_sha}", {
         "context": "task-346/review",
         "state": "success" if passed else "failure",
         "description": f"Independent task evaluation: {result['verdict']}",
@@ -108,15 +114,16 @@ def publish(review_number, head, base, job_result, record, ci_result):
     if not passed or not ci_passed:
         return False
     branch_protection = github("branches/master/protection")
-    if not safe_to_merge(github(""), branch_protection, int(os.environ["REVIEW_APP_ID"])):
-        raise ReviewHold("The master branch must require both App statuses and zero approvals.")
+    if not safe_to_merge(repo, branch_protection, int(os.environ["REVIEW_APP_ID"])):
+        raise ReviewHold("Enable native auto-merge and require both App statuses and zero approvals on master.")
     return True
 
 
 if __name__ == "__main__":
     try:
         passed = publish(os.environ["PR_NUMBER"], os.environ["PR_HEAD"], os.environ["PR_BASE"],
-                         os.environ["REVIEW_RESULT"], os.environ.get("REVIEW_RECORD", ""), os.environ["CI_RESULT"])
+                         os.environ["REVIEW_RESULT"], os.environ.get("REVIEW_RECORD", ""),
+                         os.environ["CI_RESULT"], os.environ.get("CI_MERGE_SHA", ""))
         if passed:
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                 print("passed=true", file=output)

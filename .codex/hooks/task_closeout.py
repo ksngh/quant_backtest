@@ -73,6 +73,15 @@ def task_criteria(task_text):
     return criteria
 
 
+def binding(head):
+    return run("git", "show", "-s", "--format=%(trailers:key=Task-PR,valueonly)", head)
+
+
+def same_tree_child(candidate, original):
+    parent, tree = run("git", "show", "-s", "--format=%P %T", candidate).split()
+    return parent == original and tree == run("git", "rev-parse", f"{original}^{{tree}}")
+
+
 def validate(receipt, branch, head):
     task = receipt.get("task")
     if (
@@ -83,7 +92,12 @@ def validate(receipt, branch, head):
     ):
         raise Hold("The assigned task document must match the branch number.")
     base = receipt.get("base")
-    if receipt.get("head") != head or not isinstance(base, str) or not SHA.fullmatch(base) or base == head:
+    verified = receipt.get("head")
+    if (
+        not isinstance(base, str) or not SHA.fullmatch(base) or base == head
+        or not isinstance(verified, str) or not SHA.fullmatch(verified)
+        or (verified != head and (not binding(head).isdigit() or not same_tree_child(head, verified)))
+    ):
         raise Hold("The current commit needs new verification evidence.")
     run("git", "merge-base", "--is-ancestor", base, head)
     if run("git", "rev-list", "--min-parents=2", f"{base}..{head}"):
@@ -126,10 +140,15 @@ def pr_body(receipt, current=""):
         f"- {view} — {item['status']}. {item['evidence']}"
         for view, item in receipt["evaluation"].items()
     )
+    original = receipt.get("verified_head")
+    binding_note = (
+        f"The binding commit preserves the exact tree verified at `{original}`.\n\n"
+        if original and original != receipt["head"] else ""
+    )
     evidence = (
         f"{EVIDENCE_START}\n# Requirement and task\n\n{receipt['task']}\n\n# What changed\n\n{receipt['summary']}\n\n"
         f"# What did not change\n\n{receipt['unchanged']}\n\n"
-        f"# Verification at `{receipt['head']}`\n\n{checks}\n\n{evaluation}\n\n"
+        f"# Verification at `{receipt['head']}`\n\n{binding_note}{checks}\n\n{evaluation}\n\n"
         f"# Codex self-review\n\n{receipt['self_review']}\n\n"
         f"# Safety notes\n\n{receipt['safety_notes']}\n\n"
         f"# Limitations\n\n{receipt['limitations']}\n\n"
@@ -139,6 +158,29 @@ def pr_body(receipt, current=""):
     if start >= 0 and end >= start:
         return current[:start] + evidence + current[end + len(EVIDENCE_END):]
     return current.rstrip() + "\n\n" + evidence if current.strip() else evidence
+
+
+def bind_pr(pr, head, ref):
+    number = str(pr["number"])
+    remote = pr["head"]["sha"]
+    marker = binding(head)
+    if marker and marker != number:
+        raise Hold("The current commit is bound to a different PR.")
+    bound = head
+    if not marker:
+        if remote != head:
+            run("git", "fetch", "--no-tags", "origin", ref)
+        if remote != head and binding(remote) == number and same_tree_child(remote, head):
+            bound = remote
+        else:
+            tree = run("git", "rev-parse", f"{head}^{{tree}}")
+            bound = run("git", "commit-tree", tree, "-p", head,
+                        "-m", f"Bind verified task tree to PR #{number}", "-m", f"Task-PR: {number}")
+    if bound != remote:
+        run("git", "push", "origin", f"{bound}:{ref}")
+    if bound != head:
+        run("git", "update-ref", "HEAD", bound, head)
+    return bound
 
 
 def publish(receipt, branch, head):
@@ -151,7 +193,6 @@ def publish(receipt, branch, head):
     pr_matches = api("pulls", "-X", "GET", "-f", "state=all", "-f", f"head={REPO.split('/')[0]}:{branch}")
     if len(pr_matches) > 1 or (pr_matches and (
         pr_matches[0]["base"]["ref"] != default
-        or pr_matches[0]["state"] != "open" and pr_matches[0]["head"]["sha"] != head
     )):
         raise Hold("This branch already has PR history. Use the existing PR or a fresh task branch.")
     pr = pr_matches[0] if pr_matches else None
@@ -168,13 +209,16 @@ def publish(receipt, branch, head):
             run("gitleaks", "git", "--redact", "--no-banner", "--ignore-gitleaks-allow",
                 f"--config={config.name}", "--gitleaks-ignore-path=/dev/null",
                 f"--log-opts={receipt['base']}..{head}", ".")
-        run("git", "push", "origin", f"{head}:refs/heads/{branch}")
-        if not pr:
-            task_number = Path(receipt["task"]).stem.removeprefix("TASK_").split("_")[0]
-            pr = api("pulls", "-f", f"head={branch}", "-f", f"base={default}",
-                     "-f", f"title=[Task {task_number}] {receipt['title']}",
-                     "-f", f"body={pr_body(receipt)}")
-    # A previous attempt may have pushed successfully before updating the PR body.
+    ref = f"refs/heads/{branch}"
+    if not pr:
+        run("git", "push", "origin", f"{head}:{ref}")
+        task_number = Path(receipt["task"]).stem.removeprefix("TASK_").split("_")[0]
+        pr = api("pulls", "-f", f"head={branch}", "-f", f"base={default}",
+                 "-f", f"title=[Task {task_number}] {receipt['title']}",
+                 "-f", f"body={pr_body(receipt)}")
+    bound_head = bind_pr(pr, head, ref)
+    # A successful push can precede a failed PR-body update. Retry repairs the body.
+    receipt = {**receipt, "head": bound_head, "verified_head": receipt["head"]}
     current_body = pr.get("body") or ""
     desired_body = pr_body(receipt, current_body)
     if desired_body != current_body:
