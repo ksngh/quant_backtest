@@ -10,7 +10,7 @@
 
 ## 2026-11-29 owner decision
 
-Use a standalone GitHub Actions **Task CI** check and review the exact PR in Codex chat. Retire the GitHub model reviewer, App verdict publisher and hosted merge job. Codex records the reviewed head, base and test merge SHAs, rechecks them before merging, and requests an exact-head squash after the required tests pass. GitHub enforces the required test check on the up-to-date PR.
+Use a standalone GitHub Actions **Task CI** check and review the exact PR in Codex chat. Retire the GitHub model reviewer, App verdict publisher and hosted merge job. Codex records the reviewed head, base and test merge SHAs, rechecks them before merging, and requests an exact-head squash after the required tests pass. GitHub enforces the required test check on the up-to-date PR. The owner-operated merge flow serializes manual CI refreshes and target edits for the same PR with the merge request.
 
 Independent review identified that the PR could edit a native Actions check, and that a queued native auto-merge could outlive a chat verdict. Keep the existing App only as a trusted CI publisher. The protected-base job checks the exact current merge candidate and sends only `task-346/ci`. The CI runner receives no credentials. After review and passing CI, Codex automatically requests a squash merge for the reviewed head, without leaving a merge request armed across another push.
 
