@@ -1,43 +1,93 @@
 name: Task CI
+run-name: >-
+  ${{ github.event.action == 'edited' && !github.event.changes.base
+      && format('Task CI metadata edit #{0}', github.event.pull_request.number)
+      || format('Task CI #{0}', github.event.pull_request.number || inputs.pr_number) }}
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
-  workflow_call:
-    outputs:
-      merge_sha:
-        value: ${{ jobs.task-ci.outputs.merge_sha }}
+    types: [synchronize]
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open pull request to test against its current GitHub merge candidate
+        required: true
+        type: number
 
 permissions: {}
 
 jobs:
   task-ci:
-    name: Task CI
-    # The unprivileged PR event supplies feedback for the bootstrap only.
-    if: ${{ github.event_name == 'pull_request_target' || github.event.number == 182 }}
+    name: ${{ github.event_name == 'pull_request' && 'Task CI cutover preview' || 'Trusted task tests' }}
+    # The unprivileged preview exists to bootstrap this workflow onto master.
+    if: >-
+      ${{ (github.event_name != 'pull_request' || github.event.number == 197) &&
+          (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
-      merge_sha: ${{ steps.merge_tree.outputs.sha }}
+      number: ${{ steps.merge_tree.outputs.number }}
+      base: ${{ steps.merge_tree.outputs.base }}
+      base_binding: ${{ steps.merge_tree.outputs.base_binding }}
+      head: ${{ steps.merge_tree.outputs.head }}
+      merge_sha: ${{ steps.merge_tree.outputs.merge_sha }}
     env:
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      PR_NUMBER: ${{ github.event.number }}
-      TASK_EVENT: ${{ github.event_name }}
+      PR_NUMBER: ${{ github.event.number || inputs.pr_number }}
+      PR_MERGE: ${{ github.sha }}
     steps:
       - name: Check out GitHub's proposed merge without credentials
         id: merge_tree
+        shell: bash
         run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF" = refs/heads/master
+            metadata="$(curl -fsS --max-time 15 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+            jq -e '.state == "open"' <<< "$metadata" >/dev/null
+            PR_BASE="$(jq -er .base.sha <<< "$metadata")"
+            PR_HEAD="$(jq -er .head.sha <<< "$metadata")"
+            if [ "$(jq -r .base.ref <<< "$metadata")" = master ]; then
+              test "$GITHUB_SHA" = "$PR_BASE"
+            fi
+          fi
+          [[ "$PR_BASE" =~ ^[a-f0-9]{40}$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ ]]
           mkdir proposed
           git -C proposed init --quiet
           git -C proposed remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git -C proposed fetch --no-tags origin "refs/pull/$PR_NUMBER/merge"
           test "$(git -C proposed show -s --format=%P FETCH_HEAD)" = "$PR_BASE $PR_HEAD"
-          if [ "$TASK_EVENT" = pull_request_target ]; then
-            test "$(git -C proposed show -s --format='%(trailers:key=Task-PR,valueonly)' "$PR_HEAD")" = "$PR_NUMBER"
+          merge_sha="$(git -C proposed rev-parse FETCH_HEAD)"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$merge_sha" = "$PR_MERGE"
+          fi
+          base_binding="$(git -C proposed show -s --format='%(trailers:key=Task-CI-Base,valueonly)' "$PR_HEAD")"
+          if [[ -n "$base_binding" && ! "$base_binding" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'The task CI base binding is invalid.'
+            exit 1
           fi
           git -C proposed checkout --detach FETCH_HEAD
-          printf 'sha=%s\n' "$(git -C proposed rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'PR_BASE=%s\nPR_HEAD=%s\n' "$PR_BASE" "$PR_HEAD" >> "$GITHUB_ENV"
+          printf 'number=%s\nbase=%s\nhead=%s\nmerge_sha=%s\nbase_binding=%s\n' \
+            "$PR_NUMBER" "$PR_BASE" "$PR_HEAD" "$merge_sha" "$base_binding" >> "$GITHUB_OUTPUT"
+      - name: Check committed paths and scan for secrets
+        shell: bash
+        run: |
+          revision="$PR_BASE..$PR_HEAD"
+          git -C proposed log --format= --name-only --no-renames --diff-merges=separate -z "$revision" |
+            python3 -c 'import sys; paths = sys.stdin.buffer.read().split(bytes(1)); sys.exit("Proposed history contains a .env file." if any(p.rsplit(b"/", 1)[-1].startswith(b".env") for p in paths) else 0)'
+          git -C proposed show "$PR_BASE:.github/task-automation/gitleaks.toml" > scanner.toml
+          docker run --rm --network none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --user "$(id -u):$(id -g)" --mount "type=bind,source=$PWD/proposed,target=/repo,readonly" --workdir /repo \
+            --mount "type=bind,source=$PWD/scanner.toml,target=/scanner.toml,readonly" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact --no-banner --ignore-gitleaks-allow \
+            --config=/scanner.toml --gitleaks-ignore-path=/dev/null \
+            --log-opts="--diff-merges=separate $revision" .
       - name: Check diff and run Python tests inside an isolated container
         shell: bash
         run: |
@@ -104,3 +154,63 @@ jobs:
               npm --prefix frontend run typecheck
               npm --prefix frontend run test:helpers
             '
+
+  publish-ci:
+    name: Publish required test status
+    needs: task-ci
+    if: >-
+      ${{ always() && needs.task-ci.outputs.merge_sha != '' &&
+          (needs.task-ci.outputs.base_binding == '' ||
+           needs.task-ci.outputs.base_binding == needs.task-ci.outputs.base) &&
+          ((github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'master') ||
+           (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: task-review
+    steps:
+      - uses: actions/create-github-app-token@a8d616148505b5069dccd32f177bb87d7f39123b # v2.1.1
+        id: ci_app
+        with:
+          app-id: ${{ vars.TASK_REVIEW_APP_ID }}
+          private-key: ${{ secrets.TASK_REVIEW_APP_PRIVATE_KEY }}
+          permission-statuses: write
+          permission-pull-requests: read
+      - name: Post test result on the current GitHub merge candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.ci_app.outputs.token }}
+          PR_NUMBER: ${{ needs.task-ci.outputs.number }}
+          PR_BASE: ${{ needs.task-ci.outputs.base }}
+          PR_HEAD: ${{ needs.task-ci.outputs.head }}
+          BASE_BINDING: ${{ needs.task-ci.outputs.base_binding }}
+          MERGE_SHA: ${{ needs.task-ci.outputs.merge_sha }}
+          CI_RESULT: ${{ needs.task-ci.result }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$PR_BASE" =~ ^[a-f0-9]{40}$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ && "$MERGE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test -z "$BASE_BINDING" || test "$BASE_BINDING" = "$PR_BASE"
+          current="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          if [ "$(jq -r .base.ref <<< "$current")" != master ]; then
+            echo 'Tests ran for a stacked PR. The master status policy does not apply.'
+            exit 0
+          fi
+          is_current() {
+            jq -e --arg base "$PR_BASE" --arg head "$PR_HEAD" --arg merge "$MERGE_SHA" \
+              '.state == "open" and .base.ref == "master" and .base.sha == $base and
+               .head.sha == $head and .merge_commit_sha == $merge' >/dev/null
+          }
+          is_current <<< "$current"
+          test "$GITHUB_SHA" = "$PR_BASE"
+          state=failure
+          if [ "$CI_RESULT" = success ]; then state=success; fi
+          publish_status() {
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$1" \
+              -f context=task-346/ci -f state="$state" -f description="Standalone Task CI" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" >/dev/null
+          }
+          publish_status "$MERGE_SHA"
+          # GitHub can evaluate the protected check on the head at merge time.
+          if [ "$BASE_BINDING" = "$PR_BASE" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" | is_current
+            publish_status "$PR_HEAD"
+          fi
