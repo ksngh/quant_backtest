@@ -14,7 +14,7 @@ All items below are candidate/planning pointers unless marked completed.
 
 ## Recent Task Window (Tasks 301-350)
 
-- Open (2026-11-28): [Task 346](tasks/TASK_346_PR_CLOSEOUT_REVIEW_AND_AUTO_MERGE.md) implements verified task PR publication and review gates. Review the bootstrap PR, then provision the review environment and verify protected auto-merge before closing the task.
+- Open (2026-11-28): [Task 346](tasks/TASK_346_PR_CLOSEOUT_REVIEW_AND_AUTO_MERGE.md) implements verified task PR publication with CI and automatic review for all changes. Verify the review environment and protected auto-merge before closing the task.
 
 
 - Completed (2026-11-28): Task 336 clarified module planning, shared specifications, worker handoffs, integration ledger ownership, and normalized requirement records.

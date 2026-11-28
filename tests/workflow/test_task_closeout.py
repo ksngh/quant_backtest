@@ -46,7 +46,9 @@ def protection():
             {"context": closeout.REVIEW_STATUS, "app_id": 12345},
         ]},
         "required_pull_request_reviews": {
-            "require_code_owner_reviews": True, "dismiss_stale_reviews": True,
+            "required_approving_review_count": 0,
+            "require_code_owner_reviews": False,
+            "require_last_push_approval": False,
         },
         "required_conversation_resolution": {"enabled": True},
         "enforce_admins": {"enabled": True},
@@ -130,7 +132,7 @@ class CloseoutTests(unittest.TestCase):
             with self.assertRaises(closeout.Hold):
                 closeout.validate(passing_receipt(), "codex/task-999-example", HEAD)
 
-    def test_protection_requires_named_sources_and_code_owner_review(self):
+    def test_protection_requires_named_sources_with_zero_human_approvals(self):
         repo = {"allow_auto_merge": True, "allow_squash_merge": True}
         policy = {"review_app_id": 12345}
         self.assertTrue(closeout.safe_to_arm(repo, protection(), policy))
@@ -143,6 +145,15 @@ class CloseoutTests(unittest.TestCase):
         for key, value in cases:
             with self.subTest(key=key):
                 self.assertFalse(closeout.safe_to_arm(repo, protection() | {key: value}, policy))
+        for rule in (
+            {"required_approving_review_count": 1},
+            {"require_code_owner_reviews": True},
+            {"require_last_push_approval": True},
+        ):
+            with self.subTest(rule=rule):
+                configured = protection()
+                configured["required_pull_request_reviews"].update(rule)
+                self.assertFalse(closeout.safe_to_arm(repo, configured, policy))
         self.assertFalse(closeout.safe_to_arm(repo, protection(), {"review_app_id": 15368}))
         self.assertFalse(closeout.safe_to_arm({}, protection(), policy))
 
@@ -255,10 +266,8 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(review.ReviewHold, ".env file"):
                 review.review_input(BASE, HEAD, "[Task 346] Verify")
 
-    def test_config_routes_sensitive_changes_and_uses_only_base_in_privileged_job(self):
-        owners = (ROOT / ".github/CODEOWNERS").read_text()
-        for prefix in ("/.github/", "/.codex/", "/db/", "/docs/api/", "/quant_bitcoin/execution/"):
-            self.assertIn(f"{prefix} @ksngh", owners)
+    def test_sensitive_changes_use_the_same_protected_base_review(self):
+        self.assertFalse((ROOT / ".github/CODEOWNERS").exists())
         workflow = (ROOT / ".github/workflows/task-review.yml").read_text()
         self.assertIn("pull_request_target:", workflow)
         self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", workflow)

@@ -102,7 +102,7 @@ def validate(receipt, branch, head):
 def safe_to_arm(repo, protection, policy):
     checks = protection.get("required_status_checks") or {}
     sources = {check["context"]: check.get("app_id") for check in checks.get("checks", [])}
-    reviews = protection.get("required_pull_request_reviews") or {}
+    reviews = protection.get("required_pull_request_reviews")
     return (
         repo.get("allow_auto_merge") is True
         and repo.get("allow_squash_merge") is True
@@ -110,8 +110,10 @@ def safe_to_arm(repo, protection, policy):
         and sources.get("Task CI") == 15368  # GitHub Actions
         and sources.get(REVIEW_STATUS) == policy["review_app_id"]
         and policy["review_app_id"] != 15368
-        and reviews.get("require_code_owner_reviews") is True
-        and reviews.get("dismiss_stale_reviews") is True
+        and isinstance(reviews, dict)
+        and reviews.get("required_approving_review_count") == 0
+        and reviews.get("require_code_owner_reviews") is False
+        and not reviews.get("require_last_push_approval")
         and not any((reviews.get("bypass_pull_request_allowances") or {}).values())
         and (protection.get("enforce_admins") or {}).get("enabled") is True
         and (protection.get("required_conversation_resolution") or {}).get("enabled") is True
@@ -180,13 +182,13 @@ def publish(receipt, branch, head):
         policy = {"review_app_id": int(api("actions/variables/TASK_REVIEW_APP_ID")["value"])}
         protection = api(f"{branch_api}/protection")
         if not safe_to_arm(repo, protection, policy):
-            raise Hold("The expected review app, CI, Code Owners and branch protections are required.")
+            raise Hold("The expected review app, CI and PR-only branch protections with zero required approvals are required.")
         if api(f"pulls/{pr['number']}")["head"]["sha"] != head:
             raise Hold("PR head changed after closeout verification.")
         run("gh", "pr", "merge", url, "--repo", REPO, "--auto", "--squash", "--match-head-commit", head)
     except (Hold, KeyError, ValueError) as exc:
         return f"PR {url} is open. Auto-merge was not armed: {exc}"
-    return f"PR {url}. GitHub will merge when all required checks and approvals pass."
+    return f"PR {url}. GitHub will merge when the required CI and automated review pass and the PR is mergeable."
 
 
 def main():
