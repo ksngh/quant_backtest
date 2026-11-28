@@ -44,7 +44,19 @@ def require_current_candidate(number, reviewed_head, reviewed_base, reviewed_mer
         raise ValueError("PR is ineligible or the reviewed candidate changed.")
 
 
+def require_base_binding(reviewed_head, reviewed_base):
+    commit = api(f"git/commits/{reviewed_head}")
+    trailers = subprocess.check_output(
+        ["git", "interpret-trailers", "--parse"], input=commit["message"], text=True, timeout=10,
+    )
+    bases = [value.strip() for line in trailers.splitlines()
+             for name, _, value in [line.partition(":")] if name.lower() == "task-ci-base"]
+    if bases != [reviewed_base]:
+        raise ValueError("The reviewed head is not bound to the reviewed CI base.")
+
+
 def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge, *, wait_seconds=1500):
+    require_base_binding(reviewed_head, reviewed_base)
     if not protection_ready(api("branches/master/protection")):
         raise ValueError("Required CI or branch protections have changed.")
 
@@ -65,7 +77,8 @@ def merge_reviewed_pr(number, reviewed_head, reviewed_base, reviewed_merge, *, w
     if not protection_ready(api("branches/master/protection")):
         raise ValueError("Required CI or branch protections have changed.")
     require_current_candidate(number, reviewed_head, reviewed_base, reviewed_merge)
-    # GitHub enforces the App source, branch freshness and conversation rules again.
+    # GitHub matches the head and enforces the App gate on the current candidate.
+    # That App cannot pass a different base for this immutable head.
     subprocess.run(
         ["gh", "pr", "merge", str(number), "--repo", REPO, "--squash", "--match-head-commit", reviewed_head],
         check=True, timeout=60,

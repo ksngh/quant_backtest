@@ -158,17 +158,18 @@ class CloseoutTests(unittest.TestCase):
             patch.object(closeout, "binding", return_value=""),
             patch.object(closeout, "run", side_effect=[BASE, MERGE, "", ""]) as command,
         ):
-            self.assertEqual(closeout.bind_pr(pr, HEAD, ref), MERGE)
+            self.assertEqual(closeout.bind_pr(pr, HEAD, BASE, ref), MERGE)
             self.assertIn(("git", "commit-tree", BASE, "-p", HEAD, "-m",
-                           "Bind verified task tree to PR #182", "-m", "Task-PR: 182"),
+                           "Bind verified task tree to PR #182", "-m", f"Task-PR: 182\nTask-CI-Base: {BASE}"),
                           [call.args for call in command.call_args_list])
             self.assertEqual(command.call_args_list[-1].args, ("git", "update-ref", "HEAD", MERGE, HEAD))
         with (
             patch.object(closeout, "binding", side_effect=["", "182"]),
+            patch.object(closeout, "ci_base_binding", return_value=BASE),
             patch.object(closeout, "same_tree_child", return_value=True),
             patch.object(closeout, "run") as command,
         ):
-            self.assertEqual(closeout.bind_pr(pr | {"head": {"sha": MERGE}}, HEAD, ref), MERGE)
+            self.assertEqual(closeout.bind_pr(pr | {"head": {"sha": MERGE}}, HEAD, BASE, ref), MERGE)
             self.assertFalse(any(call.args[:2] == ("git", "push") for call in command.call_args_list))
 
     def test_retry_repairs_old_body_at_current_head_and_preserves_manual_notes(self):
@@ -240,6 +241,8 @@ class TaskCITests(unittest.TestCase):
         self.assertNotIn("checkout", publisher)
         self.assertIn("github.event_name == 'pull_request_target'", publisher)
         self.assertIn(".merge_commit_sha == $merge", publisher)
+        self.assertIn("needs.task-ci.outputs.base_binding == needs.task-ci.outputs.base", publisher)
+        self.assertIn('test -z "$BASE_BINDING" || test "$BASE_BINDING" = "$PR_BASE"', publisher)
         self.assertIn("-f context=task-346/ci", publisher)
 
     def test_secret_check_preserves_history_and_the_scanner_pin(self):
@@ -277,6 +280,17 @@ class TaskCITests(unittest.TestCase):
 
 
 class ReviewedMergeTests(unittest.TestCase):
+    def test_merge_requires_the_immutable_base_binding(self):
+        for trailers in ("", f"Task-CI-Base: {BASE}", f"Task-CI-Base: {HEAD}\nTask-CI-Base: {BASE}"):
+            with self.subTest(trailers=trailers), patch.object(
+                merge, "api", return_value={"message": f"Summary\n\n{trailers}"},
+            ):
+                if trailers == f"Task-CI-Base: {BASE}":
+                    merge.require_base_binding(HEAD, BASE)
+                else:
+                    with self.assertRaises(ValueError):
+                        merge.require_base_binding(HEAD, BASE)
+
     def test_merge_uses_current_reviewed_head_and_requires_the_protected_ci(self):
         protected = {
             "required_status_checks": {"strict": True, "checks": [
@@ -300,10 +314,12 @@ class ReviewedMergeTests(unittest.TestCase):
         replies = [protected, current, branch, pending, current, branch, passed, protected, current, branch]
         with (
             patch.object(merge, "api", side_effect=replies),
+            patch.object(merge, "require_base_binding") as binding,
             patch.object(merge.time, "sleep") as sleep,
             patch.object(merge.subprocess, "run") as cli,
         ):
             merge.merge_reviewed_pr(197, HEAD, BASE, MERGE)
+        binding.assert_called_once_with(HEAD, BASE)
         sleep.assert_called_once_with(15)
         self.assertEqual(cli.call_args.args[0][-2:], ["--match-head-commit", HEAD])
         self.assertNotIn("--auto", cli.call_args.args[0])
@@ -327,6 +343,7 @@ class ReviewedMergeTests(unittest.TestCase):
             with (
                 self.subTest(replies=replies),
                 patch.object(merge, "api", side_effect=replies),
+                patch.object(merge, "require_base_binding"),
                 patch.object(merge.subprocess, "run") as cli,
             ):
                 with self.assertRaises(ValueError):

@@ -28,6 +28,7 @@ jobs:
     outputs:
       number: ${{ steps.merge_tree.outputs.number }}
       base: ${{ steps.merge_tree.outputs.base }}
+      base_binding: ${{ steps.merge_tree.outputs.base_binding }}
       head: ${{ steps.merge_tree.outputs.head }}
       merge_sha: ${{ steps.merge_tree.outputs.merge_sha }}
     env:
@@ -58,10 +59,15 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             test "$merge_sha" = "$PR_MERGE"
           fi
+          base_binding="$(git -C proposed show -s --format='%(trailers:key=Task-CI-Base,valueonly)' "$PR_HEAD")"
+          if [[ -n "$base_binding" && ! "$base_binding" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'The task CI base binding is invalid.'
+            exit 1
+          fi
           git -C proposed checkout --detach FETCH_HEAD
           printf 'PR_BASE=%s\nPR_HEAD=%s\n' "$PR_BASE" "$PR_HEAD" >> "$GITHUB_ENV"
-          printf 'number=%s\nbase=%s\nhead=%s\nmerge_sha=%s\n' \
-            "$PR_NUMBER" "$PR_BASE" "$PR_HEAD" "$merge_sha" >> "$GITHUB_OUTPUT"
+          printf 'number=%s\nbase=%s\nhead=%s\nmerge_sha=%s\nbase_binding=%s\n' \
+            "$PR_NUMBER" "$PR_BASE" "$PR_HEAD" "$merge_sha" "$base_binding" >> "$GITHUB_OUTPUT"
       - name: Check committed paths and scan for secrets
         shell: bash
         run: |
@@ -148,6 +154,8 @@ jobs:
     needs: task-ci
     if: >-
       ${{ always() && needs.task-ci.outputs.merge_sha != '' &&
+          (needs.task-ci.outputs.base_binding == '' ||
+           needs.task-ci.outputs.base_binding == needs.task-ci.outputs.base) &&
           ((github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'master') ||
            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')) }}
     runs-on: ubuntu-latest
@@ -168,11 +176,13 @@ jobs:
           PR_NUMBER: ${{ needs.task-ci.outputs.number }}
           PR_BASE: ${{ needs.task-ci.outputs.base }}
           PR_HEAD: ${{ needs.task-ci.outputs.head }}
+          BASE_BINDING: ${{ needs.task-ci.outputs.base_binding }}
           MERGE_SHA: ${{ needs.task-ci.outputs.merge_sha }}
           CI_RESULT: ${{ needs.task-ci.result }}
         run: |
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
           [[ "$PR_BASE" =~ ^[a-f0-9]{40}$ && "$PR_HEAD" =~ ^[a-f0-9]{40}$ && "$MERGE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test -z "$BASE_BINDING" || test "$BASE_BINDING" = "$PR_BASE"
           current="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
           if [ "$(jq -r .base.ref <<< "$current")" != master ]; then
             echo 'Tests ran for a stacked PR. The master status policy does not apply.'

@@ -77,6 +77,10 @@ def binding(head):
     return run("git", "show", "-s", "--format=%(trailers:key=Task-PR,valueonly)", head)
 
 
+def ci_base_binding(head):
+    return run("git", "show", "-s", "--format=%(trailers:key=Task-CI-Base,valueonly)", head)
+
+
 def same_tree_child(candidate, original):
     parent, tree = run("git", "show", "-s", "--format=%P %T", candidate).split()
     return parent == original and tree == run("git", "rev-parse", f"{original}^{{tree}}")
@@ -160,22 +164,24 @@ def pr_body(receipt, current=""):
     return current.rstrip() + "\n\n" + evidence if current.strip() else evidence
 
 
-def bind_pr(pr, head, ref):
+def bind_pr(pr, head, base, ref):
     number = str(pr["number"])
     remote = pr["head"]["sha"]
     marker = binding(head)
     if marker and marker != number:
         raise Hold("The current commit is bound to a different PR.")
     bound = head
-    if not marker:
+    if not marker or ci_base_binding(head) != base:
         if remote != head:
             run("git", "fetch", "--no-tags", "origin", ref)
-        if remote != head and binding(remote) == number and same_tree_child(remote, head):
+        if (remote != head and binding(remote) == number and ci_base_binding(remote) == base
+                and same_tree_child(remote, head)):
             bound = remote
         else:
             tree = run("git", "rev-parse", f"{head}^{{tree}}")
             bound = run("git", "commit-tree", tree, "-p", head,
-                        "-m", f"Bind verified task tree to PR #{number}", "-m", f"Task-PR: {number}")
+                        "-m", f"Bind verified task tree to PR #{number}",
+                        "-m", f"Task-PR: {number}\nTask-CI-Base: {base}")
     if bound != remote:
         run("git", "push", "origin", f"{bound}:{ref}")
     if bound != head:
@@ -216,7 +222,7 @@ def publish(receipt, branch, head):
         pr = api("pulls", "-f", f"head={branch}", "-f", f"base={default}",
                  "-f", f"title=[Task {task_number}] {receipt['title']}",
                  "-f", f"body={pr_body(receipt)}")
-    bound_head = bind_pr(pr, head, ref)
+    bound_head = bind_pr(pr, head, receipt["base"], ref)
     # A successful push can precede a failed PR-body update. Retry repairs the body.
     receipt = {**receipt, "head": bound_head, "verified_head": receipt["head"]}
     current_body = pr.get("body") or ""
