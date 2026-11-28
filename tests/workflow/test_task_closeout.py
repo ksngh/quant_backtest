@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,12 +16,14 @@ ROOT = Path(__file__).resolve().parents[2]
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, ROOT / path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
 closeout = load("closeout", ".codex/hooks/task_closeout.py")
 review = load("review", ".github/task-automation/review.py")
+publisher = load("publish_review", ".github/task-automation/publish_review.py")
 HEAD = "a" * 40
 BASE = "b" * 40
 BRANCH = "codex/task-346-pr-closeout"
@@ -240,18 +243,20 @@ class CloseoutTests(unittest.TestCase):
 
 class ReviewTests(unittest.TestCase):
     def test_verdict_is_fail_closed(self):
-        def response(verdict, findings):
+        def response(verdict, findings, evidence=("Reviewed the acceptance criteria.",)):
             return {"status": "completed", "output": [{"type": "message", "content": [
-                {"type": "output_text", "text": json.dumps({"verdict": verdict, "findings": findings})}
+                {"type": "output_text", "text": json.dumps(
+                    {"verdict": verdict, "findings": findings, "evidence": evidence}
+                )}
             ]}]}
 
-        self.assertEqual(review.parse_verdict(response("PASS", [])), ("PASS", []))
-        self.assertEqual(review.parse_verdict(response("FAIL", ["contract regression"]))[0], "FAIL")
-        self.assertEqual(review.parse_verdict(response("UNVERIFIED", ["missing evidence"]))[0], "UNVERIFIED")
+        self.assertEqual(review.parse_verdict(response("PASS", []))["verdict"], "PASS")
+        self.assertEqual(review.parse_verdict(response("FAIL", ["contract regression"]))["verdict"], "FAIL")
+        self.assertEqual(review.parse_verdict(response("UNVERIFIED", ["missing evidence"]))["verdict"], "UNVERIFIED")
         for invalid in (
             {"status": "incomplete"},
             {"status": "completed", "output": [{"type": "message", "content": [{"type": "refusal"}]}]},
-            response("PASS", ["a defect"]), response("FAIL", []), response("PASS", "yes"),
+            response("PASS", ["a defect"]), response("FAIL", []), response("PASS", "yes"), response("PASS", [], []),
         ):
             with self.subTest(invalid=invalid), self.assertRaises(review.ReviewHold):
                 review.parse_verdict(invalid)
@@ -299,6 +304,64 @@ class ReviewTests(unittest.TestCase):
             git("commit", "-qm", "replace transient")
             committed = git("log", "--format=", "--name-only", "--no-renames", "-z", f"{base}..HEAD")
             self.assertEqual(set(committed.split("\0")) - {""}, {"transient.txt", "updated.txt"})
+
+
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        self.environment = {
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "ksngh/quant_backtest",
+            "GITHUB_RUN_ID": "123",
+        }
+        self.pr = {"state": "open", "draft": False, "head": {"sha": HEAD}}
+        self.posted = {"state": "COMMENTED", "commit_id": HEAD, "html_url": "https://github.example/review/27"}
+        self.record = {"sha": HEAD, "verdict": "PASS", "evidence": ["Observed <evidence>."], "findings": []}
+
+    def test_successful_status_follows_dedicated_pr_review_at_same_head(self):
+        with (
+            patch.dict(os.environ, self.environment),
+            patch.object(publisher, "github", side_effect=[self.pr, self.posted, {}]) as api,
+        ):
+            publisher.publish("182", HEAD, "success", json.dumps(self.record))
+        calls = api.call_args_list
+        endpoint, comment = calls[1].args
+        self.assertEqual(endpoint, "pulls/182/reviews")
+        self.assertEqual(comment["event"], "COMMENT")
+        self.assertEqual(comment["commit_id"], HEAD)
+        self.assertIn("Observed &lt;evidence&gt;.", comment["body"])
+        endpoint, status = calls[2].args
+        self.assertEqual(endpoint, f"statuses/{HEAD}")
+        self.assertEqual(status["state"], "success")
+        self.assertEqual(status["target_url"], self.posted["html_url"])
+
+    def test_missing_stale_or_failed_reviews_cannot_publish_success(self):
+        for record, job, verdict in (
+            ("", "success", "UNVERIFIED"),
+            (json.dumps(self.record | {"sha": BASE}), "success", "UNVERIFIED"),
+            (json.dumps(self.record), "failure", "UNVERIFIED"),
+            (json.dumps(self.record | {"verdict": "FAIL", "findings": ["Wrong result."]}), "failure", "FAIL"),
+        ):
+            with (
+                self.subTest(record=record, job=job),
+                patch.dict(os.environ, self.environment),
+                patch.object(publisher, "github", side_effect=[self.pr, self.posted, {}]) as api,
+            ):
+                publisher.publish("182", HEAD, job, record)
+                self.assertEqual(api.call_args.args[1]["state"], "failure")
+                self.assertIn(verdict, api.call_args_list[1].args[1]["body"])
+
+    def test_changed_pr_head_or_unsuccessful_review_post_never_sets_status(self):
+        with patch.object(publisher, "github", return_value=self.pr | {"head": {"sha": BASE}}) as api:
+            with contextlib.redirect_stdout(io.StringIO()):
+                publisher.publish("182", HEAD, "success", json.dumps(self.record))
+            api.assert_called_once_with("pulls/182")
+        with (
+            patch.dict(os.environ, self.environment),
+            patch.object(publisher, "github", side_effect=[self.pr, self.posted | {"commit_id": BASE}]) as api,
+        ):
+            with self.assertRaises(review.ReviewHold):
+                publisher.publish("182", HEAD, "success", json.dumps(self.record))
+            self.assertEqual(api.call_count, 2)
 
 
 if __name__ == "__main__":

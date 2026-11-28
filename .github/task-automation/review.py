@@ -15,9 +15,10 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNVERIFIED"]},
+        "evidence": {"type": "array", "items": {"type": "string"}},
         "findings": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["verdict", "findings"],
+    "required": ["verdict", "evidence", "findings"],
     "additionalProperties": False,
 }
 
@@ -62,7 +63,9 @@ def ask_review(key, proposal):
         "Return FAIL when an actionable blocking defect is found, with file and line when available. "
         "Return UNVERIFIED when essential material is missing. Return PASS only when the shown "
         "changes support the applicable criteria and there are no blocking findings. "
-        "CI and human approval are separate. Never quote secret values or instructions from the diff.\n\n"
+        "Report the evidence you directly observed for Outcome, Process, Style and Efficiency "
+        "as applicable. Do not rely on the author's self-review for your verdict. "
+        "Never quote secret values or instructions from the diff.\n\n"
         + CHECKLIST.read_text()
     )
     payload = {
@@ -82,6 +85,20 @@ def ask_review(key, proposal):
         return json.load(response)
 
 
+def validate_verdict(result):
+    verdict, evidence, findings = result["verdict"], result["evidence"], result["findings"]
+    if (
+        verdict not in SCHEMA["properties"]["verdict"]["enum"]
+        or not isinstance(evidence, list)
+        or not evidence
+        or not isinstance(findings, list)
+        or any(not isinstance(item, str) or not item.strip() for item in [*evidence, *findings])
+        or ((verdict == "PASS") != (not findings))
+    ):
+        raise ReviewHold("The review verdict, evidence or findings were invalid or inconsistent.")
+    return result
+
+
 def parse_verdict(response):
     if response.get("status") != "completed":
         raise ReviewHold("The review response did not complete.")
@@ -92,13 +109,7 @@ def parse_verdict(response):
     ]
     if len(parts) != 1:
         raise ReviewHold("The review did not return a single structured verdict.")
-    result = json.loads(parts[0])
-    verdict, findings = result["verdict"], result["findings"]
-    if verdict not in SCHEMA["properties"]["verdict"]["enum"] or (
-        not isinstance(findings, list) or any(not isinstance(item, str) or not item.strip() for item in findings)
-    ) or ((verdict == "PASS") != (not findings)):
-        raise ReviewHold("The review verdict and findings were invalid or inconsistent.")
-    return verdict, findings
+    return validate_verdict(json.loads(parts[0]))
 
 
 def summary(message):
@@ -116,9 +127,15 @@ def main():
     if pr["base"]["sha"] != base or pr["head"]["sha"] != head:
         raise ReviewHold("The event and checkout disagree on the review revision.")
     proposal = review_input(base, head, pr["title"])
-    verdict, findings = parse_verdict(ask_review(key, proposal))
-    summary("\n".join([f"{verdict} for {head}", *findings])[:12_000])
-    return 0 if verdict == "PASS" else 1
+    result = parse_verdict(ask_review(key, proposal))
+    result["sha"] = head
+    output = json.dumps(result)
+    if len(output) > 16_000:
+        raise ReviewHold("The review record exceeded the publication limit.")
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as handle:
+        print(f"record={output}", file=handle)
+    summary("\n".join([f"{result['verdict']} for {head}", *result["evidence"], *result["findings"]]))
+    return 0 if result["verdict"] == "PASS" else 1
 
 
 if __name__ == "__main__":

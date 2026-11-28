@@ -32,7 +32,7 @@ Task 345의 `verify-and-evaluate-task`를 작업 종료 검증에 재사용한�
 
 - Codex `Stop`은 턴 종료 이벤트다. 할당 작업과 종료 검증 증거, 게시 대상 브랜치와 검증 대상 커밋을 확인할 수 있을 때만 PR 생성 절차를 이어간다. 답변, 중간 보고, 실패·미검증 상태, 별도 작업 변경이 섞인 경우에는 게시하지 않는다. 같은 작업으로 재실행하면 기존 PR을 재사용하고 훅 반복 호출을 끝낸다.
 - 기본 브랜치와 PR 커밋 사이의 diff가 태스크 범위와 일치해야 한다. 필수 인수 조건과 검사가 모두 통과해야 한다. 네 관점 평가에는 근거를 붙이고, 확인할 수 없는 필수 항목은 보류한다. 권고 수준의 형식·효율 의견은 PR에 기록한다.
-- PR 열림·재열림·새 커밋 이벤트에서 GitHub 검토와 CI를 실행한다. 필수 검사에는 변경 영역에 해당하는 테스트, 계약·문서 일관성, 비밀값·`.env`·실거래 경계 확인을 포함한다. 자동 리뷰는 최신 커밋에서 요구사항·역할·아키텍처·계약 위반 및 회귀를 확인하고, 수정이 필요한 결함과 근거를 남긴다.
+- PR 열림·재열림·새 커밋 이벤트에서 GitHub 검토와 CI를 실행한다. 필수 검사에는 변경 영역에 해당하는 테스트, 계약·문서 일관성, 비밀값·`.env`·실거래 경계 확인을 포함한다. PR 작성자와 다른 평가 에이전트가 최신 커밋에서 요구사항·역할·아키텍처·계약 위반 및 회귀를 확인한다. 전용 App이 해당 커밋에 대한 판정과 근거를 PR 리뷰에 남긴 뒤에만 해당 커밋의 필수 리뷰 상태를 성공으로 게시한다.
 - 모든 변경은 최신 커밋의 필수 검사와 리뷰가 통과하고, 충돌·차단 리뷰·미해결 리뷰 대화가 해소되면 자동 머지한다. 새 커밋이 올라오면 다시 검증한다. 필수 검사 실행이 누락되거나 판정이 불명확하면 머지를 보류한다.
 - 실거래·주문 경계, 시크릿·권한, CI·훅·머지 규칙, DB 스키마·공개 계약의 변경에도 같은 필수 CI·자동 리뷰를 적용한다. 사람 승인 수는 0으로 설정한다. 리뷰 또는 필수 검사가 누락되면 보류 이유를 기록한다.
 - 자동 머지는 GitHub의 기본 브랜치 보호 규칙을 적용한다. PR 이벤트에서 리뷰·검사와 머지 권한을 최소화한다. 쓰기 권한을 가진 실행 경로에서는 PR 브랜치의 코드나 스크립트를 실행하지 않는다. PR 본문, diff 및 댓글은 검토 대상 데이터로 취급한다.
@@ -115,6 +115,6 @@ Use `reviews/REVIEW_CHECKLIST.md` and `docs/06_PR_REVIEW_PROCESS.md` before merg
 # Implementation Handoff
 
 - Added the Codex Stop hook, read-only PR CI, and protected-base automated review. The follow-up removes the independent approval rule and applies the same checks to every task PR.
-- Local tests cover clean and mixed worktrees, receipt and SHA matching, PR reuse, secret scanning failure, missing protection, exact check sources, zero required human approvals, and the protected checkout boundary.
+- Seventeen local tests cover posted evidence and verdict binding, clean and mixed worktrees, receipt and SHA matching, PR reuse, secret scanning failure, missing protection, exact check sources, zero required human approvals, and the protected checkout boundary.
 - The repository's automatic review uses a dedicated App and credentials in a protected environment. The initial PR requires a Codex code review of the exact proposed tree plus GitHub CI. Full rollout remains open until the dedicated review status and a real protected automatic merge are observed.
 - Next step: verify and land the bootstrap PR, then configure the review environment and verify protected auto-merge using the [rollout steps](../docs/11_TASK_PR_AUTOMATION.md).
