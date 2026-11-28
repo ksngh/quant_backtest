@@ -297,14 +297,19 @@ class ReviewedMergeTests(unittest.TestCase):
         passed = {"statuses": [{"context": merge.CI_CONTEXT, "state": "success"}]}
         branch = {"commit": {"sha": BASE}}
         with (
-            patch.object(merge, "api", side_effect=[current, branch, protected, passed]),
+            patch.object(merge, "api", side_effect=[current, branch, protected, passed, current, branch]),
             patch.object(merge.subprocess, "run") as cli,
         ):
-            merge.merge_reviewed_pr(197, HEAD)
+            merge.merge_reviewed_pr(197, HEAD, BASE, MERGE)
         self.assertEqual(cli.call_args.args[0][-2:], ["--match-head-commit", HEAD])
         self.assertNotIn("--auto", cli.call_args.args[0])
         for replies in (
             [current | {"head": {"sha": MERGE}}],
+            [current | {"base": {"ref": "master", "sha": HEAD}}],
+            [current | {"merge_commit_sha": HEAD}],
+            [current, {"commit": {"sha": HEAD}}],
+            [current, branch, protected, passed, current | {"merge_commit_sha": HEAD}],
+            [current, branch, protected, passed, current, {"commit": {"sha": HEAD}}],
             [current, branch, protected | {"required_status_checks": None}],
             [current, branch, protected | {"required_conversation_resolution": {"enabled": False}}],
             [current, branch, protected | {"required_pull_request_reviews":
@@ -319,5 +324,5 @@ class ReviewedMergeTests(unittest.TestCase):
                 patch.object(merge.subprocess, "run") as cli,
             ):
                 with self.assertRaises(ValueError):
-                    merge.merge_reviewed_pr(197, HEAD)
+                    merge.merge_reviewed_pr(197, HEAD, BASE, MERGE)
                 cli.assert_not_called()

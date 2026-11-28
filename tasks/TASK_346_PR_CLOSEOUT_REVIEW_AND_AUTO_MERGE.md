@@ -10,11 +10,11 @@
 
 ## 2026-11-29 owner decision
 
-Use a standalone GitHub Actions **Task CI** check and review the exact PR in Codex chat. Retire the GitHub model reviewer, App verdict publisher and hosted merge job. Codex requests an exact-head squash after the required tests pass. GitHub enforces the required test check on the up-to-date PR.
+Use a standalone GitHub Actions **Task CI** check and review the exact PR in Codex chat. Retire the GitHub model reviewer, App verdict publisher and hosted merge job. Codex records the reviewed head, base and test merge SHAs, rechecks them before merging, and requests an exact-head squash after the required tests pass. GitHub enforces the required test check on the up-to-date PR.
 
 Independent review identified that the PR could edit a native Actions check, and that a queued native auto-merge could outlive a chat verdict. Keep the existing App only as a trusted CI publisher. The protected-base job checks the exact current merge candidate and sends only `task-346/ci`. The CI runner receives no credentials. After review and passing CI, Codex automatically requests a squash merge for the reviewed head, without leaving a merge request armed across another push.
 
-Cutover acceptance supersedes the former model review. For the one transition, a trusted local session verifies the preview against the independently reviewed candidate and uses the existing App to publish that actual test result on the candidate. Retire only the review check and continuously require the App-sourced `task-346/ci`, retaining strict, PR, conversation and administrator protection. Dispatch the trusted CI for every open PR against its latest GitHub candidate. Record conflicts and failed checks.
+Cutover acceptance supersedes the former model review. Disable the old workflow and verify that no open PR has an armed native auto-merge request before switching the required checks. For the one transition, a trusted local session verifies the preview against the independently reviewed candidate and uses the existing App to publish that actual test result on the candidate. Retire only the review check and continuously require the App-sourced `task-346/ci`, retaining strict, PR, conversation and administrator protection. Dispatch the trusted CI for every open PR against its latest GitHub candidate. Record conflicts and failed checks.
 
 # Extracted Roles
 
