@@ -331,6 +331,14 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("owner.id && github.event.pull_request.head.repo.id", workflow)
         self.assertIn('--auto --squash --match-head-commit "$PR_HEAD"', workflow)
 
+    def test_protected_gitleaks_uses_the_release_index(self):
+        workflow = (ROOT / ".github/workflows/task-review.yml").read_text()
+        image = "ghcr.io/gitleaks/gitleaks:v8.30.1"
+        release_index = "c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
+        self.assertIn(f"{image}@sha256:{release_index}", workflow)
+        self.assertIn("docker run --rm --network none", workflow)
+        self.assertIn('git --redact --no-banner --ignore-gitleaks-allow', workflow)
+
     def test_repository_history_path_list_includes_removed_intermediate_files(self):
         with tempfile.TemporaryDirectory() as directory:
             def git(*args):
