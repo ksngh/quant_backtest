@@ -6,7 +6,7 @@
 
 Publish one documentation-only fixture through the Task 346 Codex Stop hook and observe a separate reviewer saving a result for the published revision.
 
-# Source Requirement
+# Agreed Requirement and Decisions
 
 The owner trusted the Codex hook and requested a live test PR with the existing branch protection in effect.
 
@@ -19,6 +19,12 @@ The owner trusted the Codex hook and requested a live test PR with the existing 
 # Context
 
 Task 346 installed the local reviewer. A fresh documentation-only task isolates live publication and review from the hosted auto-merge rollout.
+
+# Module Impact and Dependencies
+
+- Writable path: this task document. The fixture adds no runtime module or contract.
+- Read-only dependencies: the protected-base task template and Task 346's local closeout hook and review skill.
+- Verification uses the existing workflow tests, Gitleaks and the live publication readback. A shared multi-module specification is not applicable.
 
 # Scope
 
@@ -39,12 +45,16 @@ Task 346 installed the local reviewer. A fresh documentation-only task isolates 
 
 - [x] Read `STATUS.md`.
 - [x] Confirm the task matches the current phase and step.
-- [x] Record the active task and the single-PR scope.
+- [x] Confirm the assigned task, its single-file write boundary and the current protected base.
+- [x] Confirm parallel work is allowed before starting parallel tasks. No parallel writers are needed for the fixture.
+- [x] Record the single-PR scope and the requirement to preserve GitHub protection.
 
 ## After Implementation
 
-- [ ] Record the published PR and exact local result.
-- [ ] Update the project ledgers after the live checks finish.
+- [ ] Worker records results in the handoff below. The integrator reconciles root state at integration.
+- [ ] Mark checklist items complete after live publication, candidate readback and review result verification.
+- [ ] Leave uncertain items open and document the uncertainty.
+- [ ] Confirm the next step after live verification.
 
 The checks below apply to the fixture before publication. The live review and readback follow publication.
 
@@ -72,8 +82,10 @@ The checks below apply to the fixture before publication. The live review and re
 
 # Review Checklist
 
-- The fixture is documentation-only and contains the task and verification scope.
-- The local reviewer evaluates the published commit. GitHub protection applies independently.
+- Check scope, requirement match and author/reviewer responsibilities.
+- Confirm the fixture is documentation-only with no runtime, architecture or data contract change.
+- Check for secrets and changes to real order execution. Confirm the fixture adds no abstraction or dependency.
+- Check that the local reviewer evaluates the published commit while GitHub protection applies independently.
 
 # Verification
 
@@ -86,6 +98,11 @@ Use the project self-review checklist and record that only the fixture document 
 # PR Review Requirement
 
 Use the project review process and checklist to assess the fixture. Record the separate Codex review in the Task 346 handoff.
+
+# Worker Handoff and Integration
+
+- The worker records the PR, its exact base and head, the local verdict, verification commands and outcomes, and anything deferred.
+- The integrator verifies the local result and protection readback, then updates the project ledgers and Task 346 while preserving the disposition of the other PRs.
 
 # Completion Summary Required
 
