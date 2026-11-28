@@ -10,7 +10,11 @@ from review import ReviewHold, SHA, pr_binding, validate_verdict
 
 
 def github(path, data=None):
-    url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}" + (f"/{path}" if path else "")
+    origin = "https://api.github.com"
+    if path == "/graphql":
+        url = origin + path
+    else:
+        url = f"{origin}/repos/{os.environ['GITHUB_REPOSITORY']}" + (f"/{path}" if path else "")
     req = request.Request(url, None if data is None else json.dumps(data).encode(), {
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {os.environ['REVIEW_TOKEN']}",
@@ -20,13 +24,37 @@ def github(path, data=None):
         return json.load(response)
 
 
-def safe_to_merge(repo, protection, app_id):
+def merge_settings():
+    repository = os.environ["GITHUB_REPOSITORY"]
+    owner, name = repository.split("/", 1)
+    response = github("/graphql", {
+        "query": """
+            query MergeSettings($owner: String!, $name: String!) {
+                repository(owner: $owner, name: $name) {
+                    nameWithOwner
+                    autoMergeAllowed
+                    squashMergeAllowed
+                }
+            }
+        """,
+        "variables": {"owner": owner, "name": name},
+    })
+    repo = (response.get("data") or {}).get("repository") or {}
+    if response.get("errors") or repo.get("nameWithOwner", "").casefold() != repository.casefold():
+        raise ReviewHold("Could not verify the repository merge settings with the dedicated App.")
+    return {
+        "allow_auto_merge": repo.get("autoMergeAllowed"),
+        "allow_squash_merge": repo.get("squashMergeAllowed"),
+    }
+
+
+def safe_to_merge(settings, protection, app_id):
     checks = protection.get("required_status_checks") or {}
     sources = {check["context"]: check.get("app_id") for check in checks.get("checks", [])}
     reviews = protection.get("required_pull_request_reviews")
     return (
-        repo.get("allow_auto_merge") is True
-        and repo.get("allow_squash_merge") is True
+        settings.get("allow_auto_merge") is True
+        and settings.get("allow_squash_merge") is True
         and checks.get("strict") is True
         and sources.get("task-346/ci") == app_id
         and sources.get("task-346/review") == app_id
@@ -100,7 +128,8 @@ def publish(review_number, head, base, job_result, record, ci_result, merge_sha)
     passed = result["verdict"] == "PASS"
     ci_passed = ci_result == "success"
     try:
-        protection_ready = safe_to_merge(repo, github("branches/master/protection"), int(os.environ["REVIEW_APP_ID"]))
+        protection = github("branches/master/protection")
+        protection_ready = safe_to_merge(merge_settings(), protection, int(os.environ["REVIEW_APP_ID"]))
     except error.HTTPError as exc:
         if exc.code != 404:  # The rule may be absent during initial setup.
             raise

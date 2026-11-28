@@ -113,8 +113,15 @@ def ask_review(key, proposal):
         json.dumps(payload).encode(),
         {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    with request.urlopen(req, timeout=150) as response:
-        return json.load(response)
+    try:
+        with request.urlopen(req, timeout=150) as response:
+            return json.load(response)
+    except error.HTTPError as exc:
+        raise ReviewHold(f"The independent review API returned HTTP {exc.code}.") from None
+    except (error.URLError, TimeoutError):
+        raise ReviewHold("The independent review API connection failed or timed out.") from None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ReviewHold("The independent review API returned an unreadable response.") from None
 
 
 def validate_verdict(result):
@@ -132,16 +139,24 @@ def validate_verdict(result):
 
 
 def parse_verdict(response):
+    if not isinstance(response, dict):
+        raise ReviewHold("The independent review API returned an invalid response object.")
     if response.get("status") != "completed":
-        raise ReviewHold("The review response did not complete.")
-    parts = [
-        part["text"]
-        for item in response["output"] if item["type"] == "message"
-        for part in item["content"] if part["type"] == "output_text"
-    ]
-    if len(parts) != 1:
-        raise ReviewHold("The review did not return a single structured verdict.")
-    return validate_verdict(json.loads(parts[0]))
+        details = response.get("incomplete_details")
+        if isinstance(details, dict) and details.get("reason") == "max_output_tokens":
+            raise ReviewHold("The independent review reached its output token limit.")
+        raise ReviewHold("The independent review response did not complete.")
+    try:
+        parts = [
+            part["text"]
+            for item in response["output"] if item["type"] == "message"
+            for part in item["content"] if part["type"] == "output_text"
+        ]
+        if len(parts) != 1:
+            raise ReviewHold("The review did not return a single structured verdict.")
+        return validate_verdict(json.loads(parts[0]))
+    except (ValueError, KeyError, TypeError):
+        raise ReviewHold("The independent review returned an invalid structured verdict.") from None
 
 
 def summary(message):
