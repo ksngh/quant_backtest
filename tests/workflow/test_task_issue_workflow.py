@@ -29,10 +29,34 @@ def issue(number=19, *, title="[Task 348] Issue registration", path=TASK, state=
 
 
 class TaskIssueTests(unittest.TestCase):
+    def test_incomplete_matching_issue_cannot_authorize_creation(self):
+        matching = issue()
+        for omitted in ("number", "url"):
+            with self.subTest(omitted=omitted):
+                incomplete = {key: value for key, value in matching.items() if key != omitted}
+                self.assertEqual(task_issue.registration_decision(REPOSITORY, TASK, [incomplete])["action"],
+                                 "reconcile")
+
+    def test_pending_reservation_survives_different_temp_directory(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            first, second = root / "first-tmp", root / "second-tmp"
+            first.mkdir()
+            second.mkdir()
+            args = [sys.executable, str(SCRIPT), "reserve", REPOSITORY, TASK]
+            self.assertEqual(subprocess.run(args, cwd=root, env=dict(os.environ, TMPDIR=str(first)),
+                                            capture_output=True).returncode, 0)
+            result = subprocess.run(args, cwd=root, env=dict(os.environ, TMPDIR=str(second)),
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("submission is pending", result.stderr)
+
     def test_registration_with_mock_connector(self):
-        for scenario in ("success", "ambiguous", "denied", "wrong-origin"):
+        for scenario in ("success", "ambiguous", "ambiguous-delayed", "denied", "wrong-origin"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as scratch:
                 root = Path(scratch)
+                subprocess.run(["git", "init", "-q"], cwd=root, check=True)
                 local_task = root / TASK
                 local_task.parent.mkdir()
                 private_text = "PRIVATE_FIXTURE_CONTENT that must stay in the task file"
@@ -42,14 +66,19 @@ class TaskIssueTests(unittest.TestCase):
                           "acceptance": "A single linked issue"}
                 connector = Mock()
                 known = []
-                connector.lookup.side_effect = lambda: list(known)
+                def lookup():
+                    if scenario == "ambiguous-delayed" and connector.lookup.call_count <= 2:
+                        return []
+                    return list(known)
+
+                connector.lookup.side_effect = lookup
 
                 def create(payload):
                     if scenario == "denied":
                         raise PermissionError("fixture denied")
                     hosted = {**issue(), **payload}
                     known.append(hosted)
-                    if scenario == "ambiguous":
+                    if scenario.startswith("ambiguous"):
                         raise TimeoutError("fixture response lost")
                     return hosted
 
@@ -89,11 +118,15 @@ class TaskIssueTests(unittest.TestCase):
                     self.assertEqual(recorded.returncode, 0, recorded.stderr)
                     return "linked"
 
-                self.assertEqual(register(), {"success": "linked", "ambiguous": "pending",
+                self.assertEqual(register(), {"success": "linked", "ambiguous": "pending", "ambiguous-delayed": "pending",
                                               "denied": "denied", "wrong-origin": "wrong-origin"}[scenario])
                 if scenario != "success":
                     self.assertEqual(local_task.read_text(), original)
-                if scenario in ("success", "ambiguous"):
+                if scenario == "ambiguous-delayed":
+                    self.assertEqual(register(), "pending")
+                    self.assertEqual(local_task.read_text(), original)
+                    connector.create.assert_called_once()
+                if scenario in ("success", "ambiguous", "ambiguous-delayed"):
                     self.assertEqual(register(), "linked")
                     self.assertEqual(len(known), 1)
                     self.assertEqual(local_task.read_text().count("https://github.com/"), 1)
@@ -177,6 +210,7 @@ class TaskIssueTests(unittest.TestCase):
     def test_rejected_creation_releases_reservation_without_touching_task(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             local_task = root / TASK
             local_task.parent.mkdir()
             local_task.write_text("# Task 348\n")

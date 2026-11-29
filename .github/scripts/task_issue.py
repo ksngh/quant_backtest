@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -15,6 +16,7 @@ TASK_MARKER = re.compile(r"\[\s*task(?=\W|[0-9]|$)", re.IGNORECASE)
 TITLE_TASK_ID = re.compile(r"\[\s*task[\s:-]*([0-9]{3,})(?![0-9])", re.IGNORECASE)
 TASK_PATH = re.compile(r"tasks/TASK_([0-9]{3,})_[A-Z0-9_]+\.md")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)")
 RECEIPT = re.compile(r"^\*\*GitHub Issue\*\* \[#([0-9]+)\]\((https://[^\s)]+)\)$", re.M)
 
 
@@ -61,12 +63,12 @@ def registration_decision(repository, task_path, issues):
         raise ValueError("Invalid repository or task path.")
     task_id = path_match[1]
     candidates = {}
+    incomplete = False
     for issue in issues:
         number = issue.get("number")
         url = issue.get("url")
-        if type(number) is not int or number < 1:
-            continue
-        if url != f"https://github.com/{repository}/issues/{number}":
+        parsed_url = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
+        if parsed_url and parsed_url[1].lower() != repository.lower():
             continue
         title = issue.get("title") or ""
         body = issue.get("body") or ""
@@ -76,8 +78,14 @@ def registration_decision(repository, task_path, issues):
             declared_path = TASK_PATH.fullmatch(value.strip())
             if declared_path:
                 declared_ids.add(declared_path[1])
-        if (title_match and title_match[1] == task_id) or task_id in declared_ids:
+        if (not title_match or title_match[1] != task_id) and task_id not in declared_ids:
+            continue
+        if type(number) is not int or number < 1 or url != f"https://github.com/{repository}/issues/{number}":
+            incomplete = True
+        else:
             candidates[number] = (title, body, url)
+    if incomplete:
+        return {"action": "reconcile", "reason": "A matching Issue has an incomplete number or web URL."}
     if not candidates:
         return {"action": "create"}
     if len(candidates) != 1:
@@ -95,6 +103,14 @@ def reservation_path(state, repository, task_path):
     ):
         raise ValueError("Invalid repository or task path.")
     return state / repository.lower() / match[1]
+
+
+def submission_state():
+    result = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            text=True, capture_output=True, check=False)
+    if result.returncode or not result.stdout.strip():
+        raise ValueError("Run Issue registration from the project's Git checkout.")
+    return Path(result.stdout.strip()) / "task-issue-submissions"
 
 
 def publication_draft(task_path, public_summary):
@@ -188,22 +204,21 @@ def main():
             return check_event(options.event_path, os.getenv("GITHUB_STEP_SUMMARY"))
         if options.command == "check-origin":
             return int(normalized_repository(options.remote) != options.repository.lower())
-        state = Path(tempfile.gettempdir()) / "quant-backtest-task-issue-submissions"
-        reservation = reservation_path(state, options.repository, options.task_path)
+        if options.command in ("decide", "draft"):
+            payload = json.load(sys.stdin)
+            result = (registration_decision(options.repository, options.task_path, payload)
+                      if options.command == "decide" else publication_draft(options.task_path, payload))
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        reservation = reservation_path(submission_state(), options.repository, options.task_path)
         if options.command == "reserve":
             reserve_submission(reservation)
             return 0
         if options.command == "release-rejected":
             reservation.unlink(missing_ok=True)
             return 0
-        payload = json.load(sys.stdin)
-        if options.command == "decide":
-            print(json.dumps(registration_decision(options.repository, options.task_path, payload)))
-        elif options.command == "draft":
-            print(json.dumps(publication_draft(options.task_path, payload), ensure_ascii=False))
-        else:
-            record_receipt(Path.cwd(), options.task_path, options.repository, payload)
-            reservation.unlink(missing_ok=True)
+        record_receipt(Path.cwd(), options.task_path, options.repository, json.load(sys.stdin))
+        reservation.unlink(missing_ok=True)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     return 0
