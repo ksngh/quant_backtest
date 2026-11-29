@@ -139,7 +139,7 @@ def reserve_submission(path):
         with path.open("x", encoding="utf-8"):
             pass
     except FileExistsError as exc:
-        raise ValueError("A submission is pending. Reconcile GitHub before creating another issue.") from exc
+        raise ValueError("A submission is pending or linked. Reconcile GitHub before creating another issue.") from exc
 
 
 def record_receipt(root, task_path, repository, issue):
@@ -215,10 +215,14 @@ def main():
             reserve_submission(reservation)
             return 0
         if options.command == "release-rejected":
-            reservation.unlink(missing_ok=True)
+            if reservation.is_file():
+                if reservation.read_text(encoding="utf-8") == "linked\n":
+                    raise ValueError("A linked submission must be reconciled through its existing Issue.")
+                reservation.unlink()
             return 0
         record_receipt(Path.cwd(), options.task_path, options.repository, json.load(sys.stdin))
-        reservation.unlink(missing_ok=True)
+        reservation.parent.mkdir(parents=True, exist_ok=True)
+        reservation.write_text("linked\n", encoding="utf-8")
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     return 0

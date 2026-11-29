@@ -53,7 +53,8 @@ class TaskIssueTests(unittest.TestCase):
             self.assertIn("submission is pending", result.stderr)
 
     def test_registration_with_mock_connector(self):
-        for scenario in ("success", "ambiguous", "ambiguous-delayed", "denied", "wrong-origin"):
+        for scenario in ("success", "pre-create-interruption", "ambiguous", "ambiguous-delayed",
+                         "denied", "wrong-origin"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as scratch:
                 root = Path(scratch)
                 subprocess.run(["git", "init", "-q"], cwd=root, check=True)
@@ -91,22 +92,25 @@ class TaskIssueTests(unittest.TestCase):
                                           env=dict(os.environ, TMPDIR=scratch), text=True, capture_output=True,
                                           input=json.dumps(data) if data is not None else None, check=False)
 
-                def register():
+                def register(*, stop_before_create=False):
                     if run("check-origin").returncode:
                         return "wrong-origin"
-                    reserve = run("reserve")
-                    if reserve.returncode:
-                        self.assertIn("submission is pending", reserve.stderr)
                     decided = run("decide", connector.lookup())
                     self.assertEqual(decided.returncode, 0, decided.stderr)
                     action = json.loads(decided.stdout)["action"]
                     if action == "reuse":
                         observed = known[0]
-                    elif reserve.returncode or action != "create":
+                    elif action != "create":
                         return "pending"
                     else:
                         prepared = run("draft", public)
                         self.assertEqual(prepared.returncode, 0, prepared.stderr)
+                        if stop_before_create:
+                            return "interrupted"
+                        reserve = run("reserve")
+                        if reserve.returncode:
+                            self.assertIn("submission is pending", reserve.stderr)
+                            return "pending"
                         try:
                             observed = connector.create(json.loads(prepared.stdout))
                         except TimeoutError:
@@ -118,19 +122,27 @@ class TaskIssueTests(unittest.TestCase):
                     self.assertEqual(recorded.returncode, 0, recorded.stderr)
                     return "linked"
 
-                self.assertEqual(register(), {"success": "linked", "ambiguous": "pending", "ambiguous-delayed": "pending",
+                if scenario == "pre-create-interruption":
+                    self.assertEqual(register(stop_before_create=True), "interrupted")
+                    connector.create.assert_not_called()
+                    self.assertEqual(local_task.read_text(), original)
+                    self.assertFalse((root / ".git/task-issue-submissions").exists())
+                self.assertEqual(register(), {"success": "linked", "pre-create-interruption": "linked",
+                                              "ambiguous": "pending", "ambiguous-delayed": "pending",
                                               "denied": "denied", "wrong-origin": "wrong-origin"}[scenario])
-                if scenario != "success":
+                if scenario not in ("success", "pre-create-interruption"):
                     self.assertEqual(local_task.read_text(), original)
                 if scenario == "ambiguous-delayed":
                     self.assertEqual(register(), "pending")
                     self.assertEqual(local_task.read_text(), original)
                     connector.create.assert_called_once()
-                if scenario in ("success", "ambiguous", "ambiguous-delayed"):
+                if scenario in ("success", "pre-create-interruption", "ambiguous", "ambiguous-delayed"):
                     self.assertEqual(register(), "linked")
                     self.assertEqual(len(known), 1)
                     self.assertEqual(local_task.read_text().count("https://github.com/"), 1)
                     self.assertIn(private_text, local_task.read_text())
+                    connector.lookup.side_effect = lambda: []
+                    self.assertEqual(register(), "pending")
                 if scenario == "wrong-origin":
                     connector.lookup.assert_not_called()
                     connector.create.assert_not_called()
