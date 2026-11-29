@@ -11,6 +11,7 @@ from pathlib import Path
 
 TITLE = re.compile(r"\[Task ([0-9]{3,})\] (\S[^\r\n]*)")
 TASK_MARKER = re.compile(r"\[task(?=[^a-z_]|$)", re.IGNORECASE | re.ASCII)
+TITLE_TASK_ID = re.compile(r"\[task[ \t]*([0-9]{3,})(?![0-9])", re.IGNORECASE | re.ASCII)
 TASK_PATH = re.compile(r"tasks/TASK_([0-9]{3,})_[A-Z0-9_]+\.md")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 RECEIPT = re.compile(r"^\*\*GitHub Issue\*\* \[#([0-9]+)\]\((https://[^\s)]+)\)$", re.M)
@@ -68,7 +69,7 @@ def registration_decision(repository, task_path, issues):
             continue
         title = issue.get("title") or ""
         body = issue.get("body") or ""
-        title_match = TITLE.fullmatch(title)
+        title_match = TITLE_TASK_ID.match(title.lstrip())
         declared_ids = {value.strip() for value in metadata_declarations(body, "Task ID")}
         if (title_match and title_match[1] == task_id) or task_id in declared_ids:
             candidates[number] = (title, body, url)
