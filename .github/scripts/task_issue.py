@@ -142,7 +142,7 @@ def reserve_submission(path):
         raise ValueError("A submission is pending or linked. Reconcile GitHub before creating another issue.") from exc
 
 
-def record_receipt(root, task_path, repository, issue):
+def record_receipt(root, task_path, repository, issue, *, reservation=None):
     decision = registration_decision(repository, task_path, [issue])
     if decision["action"] != "reuse":
         raise ValueError("The issue receipt does not match this task.")
@@ -152,13 +152,18 @@ def record_receipt(root, task_path, repository, issue):
     source = path.read_text(encoding="utf-8")
     number, url = decision["number"], decision["url"]
     receipts = RECEIPT.findall(source)
-    if receipts == [(str(number), url)]:
-        return False
-    if receipts or re.search(r"^\*\*GitHub Issue\*\*", source, re.M):
+    already_linked = receipts == [(str(number), url)]
+    if not already_linked and (receipts or re.search(r"^\*\*GitHub Issue\*\*", source, re.M)):
         raise ValueError("Existing GitHub Issue receipt differs. Inspect it before changing it.")
     title, newline, rest = source.partition("\n")
     if not newline or not title.startswith("# "):
         raise ValueError("Expected a Markdown task heading.")
+    if reservation is not None:
+        # Keep other worktrees blocked before updating this worktree's receipt.
+        reservation.parent.mkdir(parents=True, exist_ok=True)
+        reservation.write_text("linked\n", encoding="utf-8")
+    if already_linked:
+        return False
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
         updated = Path(handle.name)
         try:
@@ -220,9 +225,8 @@ def main():
                     raise ValueError("A linked submission must be reconciled through its existing Issue.")
                 reservation.unlink()
             return 0
-        record_receipt(Path.cwd(), options.task_path, options.repository, json.load(sys.stdin))
-        reservation.parent.mkdir(parents=True, exist_ok=True)
-        reservation.write_text("linked\n", encoding="utf-8")
+        record_receipt(Path.cwd(), options.task_path, options.repository, json.load(sys.stdin),
+                       reservation=reservation)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     return 0

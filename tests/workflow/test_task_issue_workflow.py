@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -6,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +30,42 @@ def issue(number=19, *, title="[Task 348] Issue registration", path=TASK, state=
 
 
 class TaskIssueTests(unittest.TestCase):
+    def test_interrupted_reuse_blocks_creation_in_linked_worktree(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch) / "root"
+            other = Path(scratch) / "other"
+            root.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            path = root / TASK
+            path.parent.mkdir()
+            path.write_text("# Task 348\n")
+            subprocess.run(["git", "add", TASK], cwd=root, check=True)
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                            "commit", "-qm", "fixture"], cwd=root, check=True)
+            subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(other)], cwd=root, check=True)
+            replace = Path.replace
+
+            def stop_after_replace(source, target):
+                replace(source, target)
+                raise SystemExit(130)
+
+            saved = Path.cwd()
+            try:
+                os.chdir(root)
+                with (patch.object(sys, "argv", [str(SCRIPT), "record", REPOSITORY, TASK]),
+                      patch.object(sys, "stdin", io.StringIO(json.dumps(issue()))),
+                      patch.object(Path, "replace", stop_after_replace),
+                      self.assertRaises(SystemExit) as interrupted):
+                    task_issue.main()
+                self.assertEqual(interrupted.exception.code, 130)
+            finally:
+                os.chdir(saved)
+            self.assertNotIn("GitHub Issue", (other / TASK).read_text())
+            attempt = subprocess.run([sys.executable, str(SCRIPT), "reserve", REPOSITORY, TASK],
+                                     cwd=other, capture_output=True, text=True)
+            self.assertNotEqual(attempt.returncode, 0)
+            self.assertIn("submission is pending or linked", attempt.stderr)
+
     def test_incomplete_matching_issue_cannot_authorize_creation(self):
         matching = issue()
         for omitted in ("number", "url"):
