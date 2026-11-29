@@ -31,6 +31,11 @@ def issue(number=19, *, title="[Task 348] Issue registration", path=TASK, state=
 
 class TaskIssueTests(unittest.TestCase):
     def test_interrupted_reuse_blocks_creation_in_linked_worktree(self):
+        for failure in ("missing-local-task", "after-local-write"):
+            with self.subTest(failure=failure):
+                self.check_interrupted_reuse(failure)
+
+    def check_interrupted_reuse(self, failure):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch) / "root"
             other = Path(scratch) / "other"
@@ -43,6 +48,8 @@ class TaskIssueTests(unittest.TestCase):
             subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                             "commit", "-qm", "fixture"], cwd=root, check=True)
             subprocess.run(["git", "worktree", "add", "--quiet", "--detach", str(other)], cwd=root, check=True)
+            if failure == "missing-local-task":
+                path.unlink()
             replace = Path.replace
 
             def stop_after_replace(source, target):
@@ -54,10 +61,13 @@ class TaskIssueTests(unittest.TestCase):
                 os.chdir(root)
                 with (patch.object(sys, "argv", [str(SCRIPT), "record", REPOSITORY, TASK]),
                       patch.object(sys, "stdin", io.StringIO(json.dumps(issue()))),
+                      patch.object(sys, "stderr", io.StringIO()) as errors,
                       patch.object(Path, "replace", stop_after_replace),
                       self.assertRaises(SystemExit) as interrupted):
                     task_issue.main()
-                self.assertEqual(interrupted.exception.code, 130)
+                self.assertEqual(interrupted.exception.code, 1 if failure == "missing-local-task" else 130)
+                if failure == "missing-local-task":
+                    self.assertIn("existing task file", errors.getvalue())
             finally:
                 os.chdir(saved)
             self.assertNotIn("GitHub Issue", (other / TASK).read_text())

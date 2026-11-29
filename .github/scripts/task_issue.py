@@ -146,6 +146,10 @@ def record_receipt(root, task_path, repository, issue, *, reservation=None):
     decision = registration_decision(repository, task_path, [issue])
     if decision["action"] != "reuse":
         raise ValueError("The issue receipt does not match this task.")
+    if reservation is not None:
+        # The verified remote Issue blocks creates even if this worktree cannot save its receipt.
+        reservation.parent.mkdir(parents=True, exist_ok=True)
+        reservation.write_text("linked\n", encoding="utf-8")
     path = root / task_path
     if path.resolve() != root.resolve() / task_path or not path.is_file():
         raise ValueError("Expected an existing task file inside this checkout.")
@@ -158,10 +162,6 @@ def record_receipt(root, task_path, repository, issue, *, reservation=None):
     title, newline, rest = source.partition("\n")
     if not newline or not title.startswith("# "):
         raise ValueError("Expected a Markdown task heading.")
-    if reservation is not None:
-        # Keep other worktrees blocked before updating this worktree's receipt.
-        reservation.parent.mkdir(parents=True, exist_ok=True)
-        reservation.write_text("linked\n", encoding="utf-8")
     if already_linked:
         return False
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
