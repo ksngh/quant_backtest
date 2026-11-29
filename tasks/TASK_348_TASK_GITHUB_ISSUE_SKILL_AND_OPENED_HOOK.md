@@ -4,9 +4,11 @@
 
 Codex에서 신규 태스크 문서를 만들면 프로젝트 스킬이 해당 GitHub 저장소에 Issue를 등록하거나 기존 Issue를 찾아 연결한다. GitHub에서 새 Task Issue가 열리면 등록 정보를 검증하고 실행 결과를 남긴다.
 
-# Source Requirement
+# Agreed Requirement and Decisions
 
-2026-11-28 프로젝트 오너 요청. 태스크 문서를 생성할 때 GitHub Issue에 등록하는 스킬과, 해당 Issue 이벤트를 처리하는 훅을 원한다. 첫 훅의 이벤트는 `issues.opened`, 동작은 태스크 등록 정보 검증으로 제안한다.
+2026-11-28 프로젝트 오너의 요청에 따라 태스크 문서를 저장한 뒤 GitHub Issue에 연결한다. 읽기 전용 `issues.opened` 훅은 등록 메타데이터를 검증하고 결과를 남긴다.
+
+배포 PR은 정확한 후보의 독립 코드 리뷰와 기존 필수 CI를 통과해야 한다. 기본 브랜치에 훅이 배포되면 새 Issue를 생성해 연결과 PASS·FAIL·SKIP을 확인한다. 이 호스트 구간까지 확인한 후에만 Task 348을 완료하고 Task 349를 시작한다.
 
 # Extracted Roles
 
@@ -19,6 +21,13 @@ Codex에서 신규 태스크 문서를 만들면 프로젝트 스킬이 해당 G
 - 대상 저장소는 현재 `origin`의 `ksngh/quant_backtest`다. [태스크 생성 절차](../docs/10_CODEX_COMMAND_GUIDE.md#create-task-document)와 [태스크 템플릿](TASK_TEMPLATE.md)을 사용한다.
 - [Task 346](TASK_346_PR_CLOSEOUT_REVIEW_AND_AUTO_MERGE.md)은 완료 단계의 PR 검증·병합을 담당한다. Task 348의 호출 지점은 신규 태스크 문서와 필수 상태 기록을 작성한 직후다.
 - 외부 전송 없이 검증할 수 있는 모의 경로를 준비한다. 실제 등록·훅 인수는 Issue 쓰기가 허용된 저장소와 도구를 사용한다.
+
+# Module Impact and Dependencies
+
+- 쓰기 범위는 등록 스킬, `.github/scripts/task_issue.py`, `.github/workflows/task-issue-opened.yml`, 워크플로 테스트, 태스크 문서와 생성 절차의 호출 안내다.
+- 등록 담당 조정 채팅은 스킬과 공용 Issue 형식을 사용한다. GitHub Actions는 같은 검증 함수를 읽기 전용으로 실행한다.
+- 선행 조건은 Task 346의 기존 필수 CI와 독립 리뷰다. Task 349는 운영 훅 검증 후 시작한다.
+- Issue 메타데이터 계약은 이 태스크와 [등록 스킬](../.agents/skills/register-task-issue/SKILL.md)에 기록한다. 계약 변경이 필요한 후속 작업은 조정 채팅에서 합의한다.
 
 # Scope
 
@@ -42,18 +51,18 @@ Codex에서 신규 태스크 문서를 만들면 프로젝트 스킬이 해당 G
 
 ## Before Implementation
 
-- [ ] Read `STATUS.md`.
-- [ ] Confirm the task matches the current phase and step.
-- [ ] Confirm the current active task is recorded or should be updated.
+- [x] Read `STATUS.md`.
+- [x] Confirm the task matches the current phase and step.
+- [x] Confirm the assigned task, write boundary, and shared starting revision where applicable.
 - [ ] Confirm parallel work is allowed before starting any parallel tasks.
-- [ ] Record assumptions, blockers, or unclear status items before coding.
+- [x] Record assumptions, blockers, or unclear status items before coding.
 
 ## After Implementation
 
-- [ ] Update `STATUS.md` if the phase, step, goal, active task, blocker, open question, or completion state changed.
+- [x] Worker records results in the handoff below. The integrator reconciles root state at integration.
 - [ ] Mark checklist items complete only when acceptance criteria and verification are satisfied.
-- [ ] Leave uncertain items open and document the uncertainty.
-- [ ] Confirm the next step is accurate or explicitly left undecided.
+- [x] Leave uncertain items open and document the uncertainty.
+- [x] Confirm the next step is accurate or explicitly left undecided.
 
 # Acceptance Criteria
 
@@ -105,6 +114,13 @@ Before completion, run through `reviews/CODEX_SELF_REVIEW.md` and apply the proj
 # PR Review Requirement
 
 Use `reviews/REVIEW_CHECKLIST.md` and `docs/06_PR_REVIEW_PROCESS.md` before merge.
+
+# Worker Handoff and Integration
+
+- Starting revision `1e4e84daf706ea8a52c69339964ea12a77bbf571`. [PR #192](https://github.com/ksngh/quant_backtest/pull/192) and [PR #193](https://github.com/ksngh/quant_backtest/pull/193) closed without merging. [PR #219](https://github.com/ksngh/quant_backtest/pull/219) recovers their Task 348 scope in one candidate and removes the previous trailing whitespace.
+- `python3 -m unittest discover -s tests/workflow -v` passed 23 tests, including six Task 348 tests. `git diff --check`, Gitleaks, the skill validator, and workflow trigger and permission checks passed. [Issue #185](https://github.com/ksngh/quant_backtest/issues/185) provides historical registration and reuse evidence.
+- Deployment remains subject to independent review and required CI on the updated candidate. Hosted `issues.opened` acceptance is pending. After deployment, verify a new valid Issue and its receipt plus the mismatch and ordinary cases. Record the Issue and Actions evidence before closing the task and releasing Task 349.
+- The integrator records the combined outcome in the root ledgers.
 
 # Completion Summary Required
 
