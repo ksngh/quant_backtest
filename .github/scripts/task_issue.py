@@ -6,12 +6,13 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 
 TITLE = re.compile(r"\[Task ([0-9]{3,})\] (\S[^\r\n]*)")
-TASK_MARKER = re.compile(r"\[task(?=[^a-z_]|$)", re.IGNORECASE | re.ASCII)
-TITLE_TASK_ID = re.compile(r"\[task[ \t]*([0-9]{3,})(?![0-9])", re.IGNORECASE | re.ASCII)
+TASK_MARKER = re.compile(r"\[\s*task(?=\W|[0-9]|$)", re.IGNORECASE)
+TITLE_TASK_ID = re.compile(r"\[\s*task[\s:-]*([0-9]{3,})(?![0-9])", re.IGNORECASE)
 TASK_PATH = re.compile(r"tasks/TASK_([0-9]{3,})_[A-Z0-9_]+\.md")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 RECEIPT = re.compile(r"^\*\*GitHub Issue\*\* \[#([0-9]+)\]\((https://[^\s)]+)\)$", re.M)
@@ -31,7 +32,7 @@ def metadata(body, field):
 def validate_issue(title, body):
     """Return pass, fail or skip and a fixed message safe for the Actions summary."""
     match = TITLE.fullmatch(title)
-    if match is None and not TASK_MARKER.match(title.lstrip()):
+    if match is None and not TASK_MARKER.match(unicodedata.normalize("NFKC", title).lstrip()):
         return "skip", "Issue is outside the Task title convention."
     if match is None:
         return "fail", "Task title must use the [Task NNN] title format."
@@ -69,8 +70,12 @@ def registration_decision(repository, task_path, issues):
             continue
         title = issue.get("title") or ""
         body = issue.get("body") or ""
-        title_match = TITLE_TASK_ID.match(title.lstrip())
+        title_match = TITLE_TASK_ID.match(unicodedata.normalize("NFKC", title).lstrip())
         declared_ids = {value.strip() for value in metadata_declarations(body, "Task ID")}
+        for value in metadata_declarations(body, "Task path"):
+            declared_path = TASK_PATH.fullmatch(value.strip())
+            if declared_path:
+                declared_ids.add(declared_path[1])
         if (title_match and title_match[1] == task_id) or task_id in declared_ids:
             candidates[number] = (title, body, url)
     if not candidates:

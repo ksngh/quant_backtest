@@ -142,13 +142,17 @@ class TaskIssueTests(unittest.TestCase):
         ambiguous = dict(original, title="Ambiguous Issue", body=f"Task ID: 349\nTask ID: 348\nTask path: {TASK}")
         self.assertEqual(task_issue.registration_decision(REPOSITORY, TASK, [ambiguous]),
                          {"action": "conflict", "numbers": [19]})
-        for title in ("[Task 348]", "[task348] Missing separator", "[Task 348"):
+        for title in ("[Task 348]", "[task348] Missing separator", "[Task 348",
+                      "[Task\u00a0348] Nonbreaking space", "[ Task: ３４８] Formatted ID"):
             with self.subTest(title=title):
                 malformed = dict(original, title=title, body="")
                 self.assertEqual(task_issue.registration_decision(REPOSITORY, TASK, [malformed]),
                                  {"action": "conflict", "numbers": [19]})
         different_task = dict(original, title="[Task 3489]", body="")
         self.assertEqual(task_issue.registration_decision(REPOSITORY, TASK, [different_task]), {"action": "create"})
+        path_only = dict(original, title="Legacy registration", body=f"Task path: {TASK}")
+        self.assertEqual(task_issue.registration_decision(REPOSITORY, TASK, [path_only]),
+                         {"action": "conflict", "numbers": [19]})
 
     def test_unknown_submission_recovers_existing_issue_before_new_create(self):
         with tempfile.TemporaryDirectory() as scratch:
