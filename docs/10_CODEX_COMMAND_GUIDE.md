@@ -64,6 +64,7 @@ Expected Codex behavior:
 - Resolve facts from the repository. Ask the owner about material choices and wait for answers before finalizing dependent tasks. Save the agreed outcome in your own words. Omit original prompts and transcripts from project artifacts.
 - Identify affected modules, write paths and consumers. For multi-module work, reference one agreed shared spec and assign each implementation task one module and its tests. If the spec needs authoring, define its documentation task first.
 - Prepare task documents only in creation mode. The integrator maintains the root ledgers.
+- After saving and checking a newly created project task and its ledger entries, invoke [register-task-issue](../.agents/skills/register-task-issue/SKILL.md) from the task-creation coordinator. Report the GitHub Issue link or the reason registration is pending.
 - Do not implement application behavior unless the task is assigned for implementation.
 
 ## Coding Request
