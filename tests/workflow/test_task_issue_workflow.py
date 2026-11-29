@@ -133,6 +133,16 @@ class TaskIssueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             task_issue.normalized_repository("https://credential@github.com/ksngh/quant_backtest.git")
 
+    def test_empty_and_repeated_metadata_fail_closed(self):
+        original = issue()
+        for field in ("Task ID", "Task path"):
+            with self.subTest(field=field):
+                invalid = original["body"] + f"\n{field}:\n"
+                self.assertEqual(task_issue.validate_issue(original["title"], invalid)[0], "fail")
+        ambiguous = dict(original, title="Ambiguous Issue", body=f"Task ID: 349\nTask ID: 348\nTask path: {TASK}")
+        self.assertEqual(task_issue.registration_decision(REPOSITORY, TASK, [ambiguous]),
+                         {"action": "conflict", "numbers": [19]})
+
     def test_unknown_submission_recovers_existing_issue_before_new_create(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)

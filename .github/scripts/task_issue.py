@@ -16,9 +16,15 @@ REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 RECEIPT = re.compile(r"^\*\*GitHub Issue\*\* \[#([0-9]+)\]\((https://[^\s)]+)\)$", re.M)
 
 
+def metadata_declarations(body, field):
+    return re.findall(rf"^{re.escape(field)}:([^\r\n]*)\r?$", body, re.M)
+
+
 def metadata(body, field):
-    values = re.findall(rf"^{re.escape(field)}: ([^\r\n]+)\r?$", body, re.M)
-    return values[0] if len(values) == 1 else None
+    declarations = metadata_declarations(body, field)
+    if len(declarations) == 1 and declarations[0].startswith(" "):
+        return declarations[0][1:]
+    return None
 
 
 def validate_issue(title, body):
@@ -63,7 +69,8 @@ def registration_decision(repository, task_path, issues):
         title = issue.get("title") or ""
         body = issue.get("body") or ""
         title_match = TITLE.fullmatch(title)
-        if (title_match and title_match[1] == task_id) or metadata(body, "Task ID") == task_id:
+        declared_ids = {value.strip() for value in metadata_declarations(body, "Task ID")}
+        if (title_match and title_match[1] == task_id) or task_id in declared_ids:
             candidates[number] = (title, body, url)
     if not candidates:
         return {"action": "create"}
