@@ -1,0 +1,177 @@
+"""Validate the shared Task Issue format and reconcile registration receipts."""
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+
+TITLE = re.compile(r"\[Task ([0-9]{3,})\] (\S[^\r\n]*)")
+TASK_PATH = re.compile(r"tasks/TASK_([0-9]{3,})_[A-Z0-9_]+\.md")
+REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+RECEIPT = re.compile(r"^\*\*GitHub Issue\*\* \[#([0-9]+)\]\((https://[^\s)]+)\)$", re.M)
+
+
+def metadata(body, field):
+    values = re.findall(rf"^{re.escape(field)}: ([^\r\n]+)\r?$", body, re.M)
+    return values[0] if len(values) == 1 else None
+
+
+def validate_issue(title, body):
+    """Return pass, fail or skip and a fixed message safe for the Actions summary."""
+    match = TITLE.fullmatch(title)
+    if match is None and not title.lstrip().lower().startswith("[task"):
+        return "skip", "Issue is outside the Task title convention."
+    if match is None:
+        return "fail", "Task title must use the [Task NNN] title format."
+    path = TASK_PATH.fullmatch(metadata(body, "Task path") or "")
+    if metadata(body, "Task ID") != match[1] or path is None or path[1] != match[1]:
+        return "fail", "Title, Task ID and Task path must identify the same task."
+    return "pass", "Task ID and relative task path agree."
+
+
+def normalized_repository(remote):
+    match = re.fullmatch(
+        r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+        r"([\w.-]+/[\w.-]+?)(?:\.git)?/?",
+        remote.strip(),
+        re.ASCII,
+    )
+    if match is None:
+        raise ValueError("Expected a GitHub origin without embedded credentials.")
+    return match[1].lower()
+
+
+def registration_decision(repository, task_path, issues):
+    """Use exact IDs to decide whether to create, reuse or report a collision."""
+    path_match = TASK_PATH.fullmatch(task_path)
+    if not REPOSITORY.fullmatch(repository) or path_match is None:
+        raise ValueError("Invalid repository or task path.")
+    task_id = path_match[1]
+    candidates = {}
+    for issue in issues:
+        number = issue.get("number")
+        url = issue.get("url")
+        if type(number) is not int or number < 1:
+            continue
+        if url != f"https://github.com/{repository}/issues/{number}":
+            continue
+        title = issue.get("title") or ""
+        body = issue.get("body") or ""
+        title_match = TITLE.fullmatch(title)
+        if (title_match and title_match[1] == task_id) or metadata(body, "Task ID") == task_id:
+            candidates[number] = (title, body, url)
+    if not candidates:
+        return {"action": "create"}
+    if len(candidates) != 1:
+        return {"action": "conflict", "numbers": sorted(candidates)}
+    number, (title, body, url) = next(iter(candidates.items()))
+    if validate_issue(title, body)[0] != "pass" or metadata(body, "Task path") != task_path:
+        return {"action": "conflict", "numbers": [number]}
+    return {"action": "reuse", "number": number, "url": url}
+
+
+def reservation_path(state, repository, task_path):
+    match = TASK_PATH.fullmatch(task_path)
+    if not REPOSITORY.fullmatch(repository) or match is None or any(
+        part in {".", ".."} for part in repository.split("/")
+    ):
+        raise ValueError("Invalid repository or task path.")
+    return state / repository.lower() / match[1]
+
+
+def reserve_submission(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8"):
+            pass
+    except FileExistsError as exc:
+        raise ValueError("A submission is pending. Reconcile GitHub before creating another issue.") from exc
+
+
+def record_receipt(root, task_path, repository, issue):
+    decision = registration_decision(repository, task_path, [issue])
+    if decision["action"] != "reuse":
+        raise ValueError("The issue receipt does not match this task.")
+    path = root / task_path
+    if path.resolve() != root.resolve() / task_path or not path.is_file():
+        raise ValueError("Expected an existing task file inside this checkout.")
+    source = path.read_text(encoding="utf-8")
+    number, url = decision["number"], decision["url"]
+    receipts = RECEIPT.findall(source)
+    if receipts == [(str(number), url)]:
+        return False
+    if receipts or re.search(r"^\*\*GitHub Issue\*\*", source, re.M):
+        raise ValueError("Existing GitHub Issue receipt differs. Inspect it before changing it.")
+    title, newline, rest = source.partition("\n")
+    if not newline or not title.startswith("# "):
+        raise ValueError("Expected a Markdown task heading.")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        updated = Path(handle.name)
+        try:
+            handle.write(f"{title}\n\n**GitHub Issue** [#{number}]({url})\n{rest}")
+            handle.flush()
+            updated.chmod(path.stat().st_mode & 0o777)
+            updated.replace(path)
+        finally:
+            updated.unlink(missing_ok=True)
+    return True
+
+
+def check_event(event_path, summary_path):
+    event = json.loads(event_path.read_text(encoding="utf-8"))
+    issue = event.get("issue", {})
+    number = issue.get("number")
+    if event.get("action") != "opened" or type(number) is not int or number < 1:
+        return 0
+    status, explanation = validate_issue(issue.get("title") or "", issue.get("body") or "")
+    summary = f"## Task Issue registration\n\nIssue #{number} · **{status.upper()}**\n\n{explanation}\n"
+    print(summary)
+    if summary_path:
+        with Path(summary_path).open("a", encoding="utf-8") as handle:
+            handle.write(summary)
+    return int(status == "fail")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check-event")
+    check.add_argument("event_path", type=Path)
+    target = commands.add_parser("check-origin")
+    target.add_argument("remote")
+    target.add_argument("repository")
+    for name in ("decide", "record", "reserve", "release-rejected"):
+        command = commands.add_parser(name)
+        command.add_argument("repository")
+        command.add_argument("task_path")
+    options = parser.parse_args()
+    try:
+        if options.command == "check-event":
+            return check_event(options.event_path, os.getenv("GITHUB_STEP_SUMMARY"))
+        if options.command == "check-origin":
+            return int(normalized_repository(options.remote) != options.repository.lower())
+        state = Path(tempfile.gettempdir()) / "quant-backtest-task-issue-submissions"
+        reservation = reservation_path(state, options.repository, options.task_path)
+        if options.command == "reserve":
+            reserve_submission(reservation)
+            return 0
+        if options.command == "release-rejected":
+            reservation.unlink(missing_ok=True)
+            return 0
+        payload = json.load(sys.stdin)
+        if options.command == "decide":
+            print(json.dumps(registration_decision(options.repository, options.task_path, payload)))
+        else:
+            record_receipt(Path.cwd(), options.task_path, options.repository, payload)
+            reservation.unlink(missing_ok=True)
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"{exc}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
