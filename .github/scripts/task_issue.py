@@ -10,6 +10,7 @@ from pathlib import Path
 
 
 TITLE = re.compile(r"\[Task ([0-9]{3,})\] (\S[^\r\n]*)")
+TASK_MARKER = re.compile(r"\[task(?=[^a-z_]|$)", re.IGNORECASE | re.ASCII)
 TASK_PATH = re.compile(r"tasks/TASK_([0-9]{3,})_[A-Z0-9_]+\.md")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 RECEIPT = re.compile(r"^\*\*GitHub Issue\*\* \[#([0-9]+)\]\((https://[^\s)]+)\)$", re.M)
@@ -23,7 +24,7 @@ def metadata(body, field):
 def validate_issue(title, body):
     """Return pass, fail or skip and a fixed message safe for the Actions summary."""
     match = TITLE.fullmatch(title)
-    if match is None and not title.lstrip().lower().startswith("[task"):
+    if match is None and not TASK_MARKER.match(title.lstrip()):
         return "skip", "Issue is outside the Task title convention."
     if match is None:
         return "fail", "Task title must use the [Task NNN] title format."
@@ -81,6 +82,26 @@ def reservation_path(state, repository, task_path):
     ):
         raise ValueError("Invalid repository or task path.")
     return state / repository.lower() / match[1]
+
+
+def publication_draft(task_path, public_summary):
+    """Build an Issue from reviewed public fields without opening the local task."""
+    path = TASK_PATH.fullmatch(task_path)
+    fields = ("title", "goal", "scope", "acceptance")
+    if path is None or not isinstance(public_summary, dict) or set(public_summary) != set(fields):
+        raise ValueError("Expected a task path and reviewed title, goal, scope and acceptance.")
+    lines = {}
+    for field in fields:
+        value = public_summary[field]
+        if not isinstance(value, str) or not value.strip() or value.splitlines() != [value]:
+            raise ValueError("Each reviewed public field must be one nonempty line.")
+        lines[field] = value.strip()
+    task_id = path[1]
+    return {
+        "title": f"[Task {task_id}] {lines['title']}",
+        "body": f"Task ID: {task_id}\nTask path: {task_path}\n\n"
+                f"Goal: {lines['goal']}\nScope: {lines['scope']}\nAcceptance: {lines['acceptance']}",
+    }
 
 
 def reserve_submission(path):
@@ -144,7 +165,7 @@ def main():
     target = commands.add_parser("check-origin")
     target.add_argument("remote")
     target.add_argument("repository")
-    for name in ("decide", "record", "reserve", "release-rejected"):
+    for name in ("decide", "draft", "record", "reserve", "release-rejected"):
         command = commands.add_parser(name)
         command.add_argument("repository")
         command.add_argument("task_path")
@@ -165,6 +186,8 @@ def main():
         payload = json.load(sys.stdin)
         if options.command == "decide":
             print(json.dumps(registration_decision(options.repository, options.task_path, payload)))
+        elif options.command == "draft":
+            print(json.dumps(publication_draft(options.task_path, payload), ensure_ascii=False))
         else:
             record_receipt(Path.cwd(), options.task_path, options.repository, payload)
             reservation.unlink(missing_ok=True)

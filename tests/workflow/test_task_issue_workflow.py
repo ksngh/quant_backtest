@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +29,84 @@ def issue(number=19, *, title="[Task 348] Issue registration", path=TASK, state=
 
 
 class TaskIssueTests(unittest.TestCase):
+    def test_registration_with_mock_connector(self):
+        for scenario in ("success", "ambiguous", "denied", "wrong-origin"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as scratch:
+                root = Path(scratch)
+                local_task = root / TASK
+                local_task.parent.mkdir()
+                private_text = "PRIVATE_FIXTURE_CONTENT that must stay in the task file"
+                original = f"# Task 348\n\n{private_text}\n"
+                local_task.write_text(original)
+                public = {"title": "Issue registration", "goal": "Link the task", "scope": "Issue registration",
+                          "acceptance": "A single linked issue"}
+                connector = Mock()
+                known = []
+                connector.lookup.side_effect = lambda: list(known)
+
+                def create(payload):
+                    if scenario == "denied":
+                        raise PermissionError("fixture denied")
+                    hosted = {**issue(), **payload}
+                    known.append(hosted)
+                    if scenario == "ambiguous":
+                        raise TimeoutError("fixture response lost")
+                    return hosted
+
+                connector.create.side_effect = create
+
+                def run(command, data=None):
+                    args = ([f"https://github.com/{'other' if scenario == 'wrong-origin' else 'ksngh'}/quant_backtest.git",
+                             REPOSITORY] if command == "check-origin" else [REPOSITORY, TASK])
+                    return subprocess.run([sys.executable, str(SCRIPT), command, *args], cwd=root,
+                                          env=dict(os.environ, TMPDIR=scratch), text=True, capture_output=True,
+                                          input=json.dumps(data) if data is not None else None, check=False)
+
+                def register():
+                    if run("check-origin").returncode:
+                        return "wrong-origin"
+                    reserve = run("reserve")
+                    if reserve.returncode:
+                        self.assertIn("submission is pending", reserve.stderr)
+                    decided = run("decide", connector.lookup())
+                    self.assertEqual(decided.returncode, 0, decided.stderr)
+                    action = json.loads(decided.stdout)["action"]
+                    if action == "reuse":
+                        observed = known[0]
+                    elif reserve.returncode or action != "create":
+                        return "pending"
+                    else:
+                        prepared = run("draft", public)
+                        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+                        try:
+                            observed = connector.create(json.loads(prepared.stdout))
+                        except TimeoutError:
+                            return "pending"
+                        except PermissionError:
+                            self.assertEqual(run("release-rejected").returncode, 0)
+                            return "denied"
+                    recorded = run("record", observed)
+                    self.assertEqual(recorded.returncode, 0, recorded.stderr)
+                    return "linked"
+
+                self.assertEqual(register(), {"success": "linked", "ambiguous": "pending",
+                                              "denied": "denied", "wrong-origin": "wrong-origin"}[scenario])
+                if scenario != "success":
+                    self.assertEqual(local_task.read_text(), original)
+                if scenario in ("success", "ambiguous"):
+                    self.assertEqual(register(), "linked")
+                    self.assertEqual(len(known), 1)
+                    self.assertEqual(local_task.read_text().count("https://github.com/"), 1)
+                    self.assertIn(private_text, local_task.read_text())
+                if scenario == "wrong-origin":
+                    connector.lookup.assert_not_called()
+                    connector.create.assert_not_called()
+                else:
+                    connector.create.assert_called_once()
+                    payload = connector.create.call_args.args[0]
+                    self.assertNotIn(private_text, json.dumps(payload))
+                    self.assertEqual(task_issue.validate_issue(payload["title"], payload["body"])[0], "pass")
+
     def test_new_closed_and_duplicate_issue_decisions(self):
         self.assertEqual(task_issue.registration_decision(REPOSITORY, TASK, []), {"action": "create"})
         existing = issue(state="closed")
@@ -107,6 +186,8 @@ class TaskIssueTests(unittest.TestCase):
             ("PASS", 0, issue()),
             ("FAIL", 1, issue(path="tasks/TASK_349_MISMATCH.md")),
             ("SKIP", 0, issue(title="General issue")),
+            ("SKIP", 0, issue(title="[Taskmaster] UI bug")),
+            ("FAIL", 1, issue(title="[Task348] Missing separator")),
             ("FAIL", 1, dict(issue(), body="Task ID: 348\nTask ID: 349\nTask path: " + TASK)),
         )
         with tempfile.TemporaryDirectory() as scratch:
